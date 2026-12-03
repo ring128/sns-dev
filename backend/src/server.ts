@@ -5,7 +5,20 @@ import { auth, appOrigin, googleReady } from './lib/auth.js'
 import { getViewer, validImage } from './lib/profile.js'
 
 export const app = Fastify({
-  logger: true,
+  logger: {
+    serializers: {
+      req(request) {
+        // OAuth callback URLs carry a one-time code and state in the query string.
+        const url = request.url
+        return {
+          method: request.method,
+          url: url.startsWith('/api/auth/') ? url.replace(/\?.*$/, '') : url,
+          host: request.host,
+          remoteAddress: request.ip,
+        }
+      },
+    },
+  },
   bodyLimit: 2_000_000,
   ajv: { customOptions: { removeAdditional: false } },
 })
