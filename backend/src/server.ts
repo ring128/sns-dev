@@ -1,14 +1,134 @@
 import Fastify from 'fastify'
 import { prisma } from './lib/prisma.js'
+import { fromNodeHeaders } from 'better-auth/node'
+import { auth, appOrigin, googleReady } from './lib/auth.js'
+import { getViewer, validImage } from './lib/profile.js'
 
-const app = Fastify({ logger: true })
+export const app = Fastify({
+  logger: true,
+  bodyLimit: 2_000_000,
+  ajv: { customOptions: { removeAdditional: false } },
+})
+
+app.route({
+  method: ['GET', 'POST'],
+  url: '/api/auth/*',
+  async handler(request, reply) {
+    if (request.url.startsWith('/api/auth/sign-in') && !googleReady) {
+      return reply.code(503).send({ error: 'Googleログインの設定がまだ完了していません' })
+    }
+    const response = await auth.handler(
+      new Request(new URL(request.url, appOrigin), {
+        method: request.method,
+        headers: fromNodeHeaders(request.headers),
+        ...(request.body ? { body: JSON.stringify(request.body) } : {}),
+      }),
+    )
+    reply.code(response.status)
+    response.headers.forEach((value, key) => {
+      if (key !== 'set-cookie') reply.header(key, value)
+    })
+    const cookies = response.headers.getSetCookie()
+    if (cookies.length) reply.header('set-cookie', cookies)
+    return reply.send(await response.text())
+  },
+})
+
+app.get('/api/auth-status', async () => ({ googleReady }))
+
+async function currentUser(headers: Parameters<typeof fromNodeHeaders>[0]) {
+  const session = await auth.api.getSession({ headers: fromNodeHeaders(headers) })
+  return session?.user ?? null
+}
+
+app.get('/api/me', async (request, reply) => {
+  reply.header('Cache-Control', 'no-store')
+  const user = await currentUser(request.headers)
+  if (!user) return reply.code(401).send({ error: 'ログインしてください' })
+  return getViewer(user.id)
+})
+
+type ProfileInput = {
+  name?: string
+  handle?: string
+  bio?: string
+  details?: string
+  avatar?: string | null
+  detailImage?: string | null
+  theme?: 'dark' | 'light' | 'custom'
+  backgroundColor?: string
+  fontSizeLevel?: number
+}
+
+app.patch<{ Body: ProfileInput }>(
+  '/api/me',
+  {
+    schema: {
+      body: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          name: { type: 'string', minLength: 1, maxLength: 50 },
+          handle: { type: 'string', pattern: '^[a-zA-Z0-9_]{3,30}$' },
+          bio: { type: 'string', maxLength: 160, pattern: '^[^\\r\\n]*$' },
+          details: { type: 'string', maxLength: 5000 },
+          avatar: { anyOf: [{ type: 'string', maxLength: 950000 }, { type: 'null' }] },
+          detailImage: { anyOf: [{ type: 'string', maxLength: 950000 }, { type: 'null' }] },
+          theme: { type: 'string', enum: ['dark', 'light', 'custom'] },
+          backgroundColor: { type: 'string', pattern: '^#[A-Fa-f0-9]{6}$', maxLength: 7 },
+          fontSizeLevel: { type: 'integer', minimum: 1, maximum: 5 },
+        },
+      },
+    },
+  },
+  async (request, reply) => {
+    if (request.headers.origin !== appOrigin)
+      return reply.code(403).send({ error: '送信元が不正です' })
+    const user = await currentUser(request.headers)
+    if (!user) return reply.code(401).send({ error: 'ログインしてください' })
+    const { name, handle, ...data } = request.body
+    if (
+      (name !== undefined && !name.trim()) ||
+      !validImage(data.avatar) ||
+      !validImage(data.detailImage)
+    ) {
+      return reply.code(400).send({ error: '入力内容または画像の形式を確認してください' })
+    }
+    await getViewer(user.id)
+    try {
+      await prisma.$transaction(async (tx) => {
+        if (name !== undefined)
+          await tx.user.update({ where: { id: user.id }, data: { name: name.trim() } })
+        await tx.profile.update({
+          where: { userId: user.id },
+          data: {
+            ...data,
+            ...(handle !== undefined ? { handle: handle.toLowerCase() } : {}),
+          },
+        })
+      })
+    } catch (error) {
+      if ((error as { code?: string }).code === 'P2002') {
+        return reply.code(409).send({ error: 'このIDはすでに使われています' })
+      }
+      throw error
+    }
+    return getViewer(user.id)
+  },
+)
+
+app.get('/api/me/topics', async (request, reply) => {
+  const user = await currentUser(request.headers)
+  if (!user) return reply.code(401).send({ error: 'ログインしてください' })
+  return prisma.topic.findMany({ where: { authorId: user.id }, orderBy: { createdAt: 'desc' } })
+})
 
 app.get('/api/health', async () => {
   return { status: 'ok' }
 }) // health check endpoint
 
 app.get('/api/topics', async () => {
-  return prisma.topic.findMany()
+  return prisma.topic.findMany({ orderBy: { createdAt: 'desc' } })
 }) // endpoint to get all topics
 
 app.post<{ Body: { title: string } }>(
@@ -20,19 +140,25 @@ app.post<{ Body: { title: string } }>(
         required: ['title'],
         additionalProperties: false,
         properties: {
-          title: { type: 'string', minLength: 1 },
+          title: { type: 'string', minLength: 1, maxLength: 200 },
         },
       },
     },
   },
   async (request, reply) => {
-    const { title } = request.body
-    const topic = await prisma.topic.create({ data: { title } })
+    if (request.headers.origin !== appOrigin)
+      return reply.code(403).send({ error: '送信元が不正です' })
+    const user = await currentUser(request.headers)
+    if (!user) return reply.code(401).send({ error: '投稿するにはログインしてください' })
+    const title = request.body.title.trim()
+    if (!title) return reply.code(400).send({ error: '議題を入力してください' })
+    const topic = await prisma.topic.create({ data: { title, authorId: user.id } })
     return reply.code(201).send(topic)
   }, // Save the topic and return it
 ) // Register the topic creation endpoint
 
-app.listen({ port: 3000, host: '127.0.0.1' }).catch((error) => {
-  app.log.error(error)
-  process.exit(1)
-}) // Start the server; log the error and exit if startup fails
+if (process.env.NODE_ENV !== 'test')
+  app.listen({ port: 3000, host: '127.0.0.1' }).catch((error) => {
+    app.log.error(error)
+    process.exit(1)
+  }) // Start the server; log the error and exit if startup fails

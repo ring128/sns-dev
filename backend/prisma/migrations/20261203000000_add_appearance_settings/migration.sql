@@ -1,0 +1,3 @@
+ALTER TABLE "Profile"
+    ADD COLUMN "backgroundColor" TEXT NOT NULL DEFAULT '#F8F5ED',
+    ADD COLUMN "fontSizeLevel" INTEGER NOT NULL DEFAULT 3;
