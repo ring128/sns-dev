@@ -4,18 +4,24 @@ import { Avatar, Icon } from './components/Icons'
 import { ProfileEditor } from './components/ProfileEditor'
 import { AppearanceSettings } from './components/AppearanceSettings'
 import { readAppearance, prefersLightText } from './lib/appearance'
+import { Discussion } from './components/Discussion'
+import { Activity } from './components/Activity'
 import './App.css'
 
-type Page = 'home' | 'trend' | 'settings' | 'profile'
+type Page = 'home' | 'trend' | 'settings' | 'profile' | 'notifications'
 type ProfileView = 'overview' | 'details' | 'edit' | 'edit-details'
 
-function TopicList({ topics }: { topics: Topic[] }) {
+function TopicList({ topics, onOpen }: { topics: Topic[]; onOpen: (topic: Topic) => void }) {
   return (
     <ul className="topic-list">
       {topics.map((topic) => (
         <li key={topic.id} className="topic-card">
           <span className="topic-label">議題</span>
-          <h2>{topic.title}</h2>
+          <h2>
+            <button className="topic-link" onClick={() => onOpen(topic)}>
+              {topic.title}
+            </button>
+          </h2>
           <div className="topic-meta">
             <Icon name="message" />
             <span>意見を交わそう</span>
@@ -32,6 +38,9 @@ function TopicList({ topics }: { topics: Topic[] }) {
 }
 
 function App() {
+  const [selectedTopic, setSelectedTopic] = useState<Topic | null>(null)
+  const [trends, setTrends] = useState<Topic[]>([])
+  const [unread, setUnread] = useState(0)
   const [page, setPage] = useState<Page>('home')
   const [profileView, setProfileView] = useState<ProfileView>('overview')
   const [tab, setTab] = useState<'posts' | 'topics'>('posts')
@@ -139,7 +148,43 @@ function App() {
     }
   }, [viewerId])
 
+  useEffect(() => {
+    let active = true
+    if (page === 'trend') {
+      api<Topic[]>('/api/trends')
+        .then((data) => {
+          if (active) setTrends(data)
+        })
+        .catch(() => {
+          if (active) setError('トレンドを読み込めませんでした')
+        })
+    }
+    return () => {
+      active = false
+    }
+  }, [page, selectedTopic])
+
+  useEffect(() => {
+    if (!viewerId) return
+    let active = true
+    async function refresh() {
+      try {
+        const items = await api<{ readAt: string | null }[]>('/api/notifications')
+        if (active) setUnread(items.filter((item) => !item.readAt).length)
+      } catch {
+        /* The notification page displays request errors. */
+      }
+    }
+    void refresh()
+    const timer = window.setInterval(() => void refresh(), 30000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [viewerId, page])
+
   function navigate(next: Page) {
+    setSelectedTopic(null)
     setPage(next)
     setProfileView('overview')
     setError('')
@@ -170,6 +215,7 @@ function App() {
     try {
       await api('/api/auth/sign-out', jsonRequest('POST', {}))
       setViewer(null)
+      setUnread(0)
       setOwnTopics([])
       setPage('home')
       setProfileView('overview')
@@ -225,7 +271,13 @@ function App() {
     }
   }
 
-  const titles = { home: 'ホーム', trend: 'トレンド', settings: '設定', profile: 'プロフィール' }
+  const titles = {
+    home: 'ホーム',
+    trend: 'トレンド',
+    settings: '設定',
+    profile: 'プロフィール',
+    notifications: '通知',
+  }
   const loginButton = (
     <button
       className="google-button"
@@ -256,6 +308,16 @@ function App() {
               <span>{titles[item]}</span>
             </button>
           ))}
+          {viewer && (
+            <button
+              className={`nav-item ${page === 'notifications' ? 'active' : ''}`}
+              onClick={() => navigate('notifications')}
+              aria-current={page === 'notifications' ? 'page' : undefined}
+            >
+              <Icon name="message" />
+              <span>通知{unread > 0 && `（${unread}）`}</span>
+            </button>
+          )}
         </nav>
         <div className="sidebar-account">
           {viewer ? (
@@ -297,7 +359,18 @@ function App() {
           </p>
         )}
 
-        {page === 'home' && (
+        {selectedTopic && (
+          <Discussion
+            key={selectedTopic.id}
+            topic={selectedTopic}
+            viewer={viewer}
+            onBack={() => setSelectedTopic(null)}
+          />
+        )}
+        {!selectedTopic && page === 'notifications' && viewer && (
+          <Activity mode="notifications" onOpen={setSelectedTopic} onRead={() => setUnread(0)} />
+        )}
+        {!selectedTopic && page === 'home' && (
           <>
             <section className="composer">
               <Avatar image={viewer?.image} />
@@ -328,7 +401,7 @@ function App() {
             {topicsLoading ? (
               <p className="empty-state">議題を読み込み中…</p>
             ) : topics.length ? (
-              <TopicList topics={topics} />
+              <TopicList topics={topics} onOpen={setSelectedTopic} />
             ) : (
               <div className="empty-state">
                 <Icon name="message" />
@@ -339,16 +412,14 @@ function App() {
           </>
         )}
 
-        {page === 'trend' && (
-          <section className="empty-state placeholder-page">
-            <span className="large-icon trend">
-              <Icon name="trend" />
-            </span>
-            <h2>いま、気になる問い。</h2>
-            <p>トレンドは準備中です。</p>
-            <button className="secondary-button" onClick={() => navigate('home')}>
-              ホームへ戻る
-            </button>
+        {!selectedTopic && page === 'trend' && (
+          <section>
+            <p className="feed-heading">過去7日間に意見が多く投稿された議題</p>
+            {trends.length ? (
+              <TopicList topics={trends} onOpen={setSelectedTopic} />
+            ) : (
+              <p className="empty-state">まだトレンドの議題はありません。</p>
+            )}
           </section>
         )}
 
@@ -383,7 +454,8 @@ function App() {
           </div>
         )}
 
-        {page === 'profile' &&
+        {!selectedTopic &&
+          page === 'profile' &&
           (viewer ? (
             <>
               {profileView === 'edit' || profileView === 'edit-details' ? (
@@ -464,21 +536,15 @@ function App() {
                         <span className={`tab-indicator ${tab}`} />
                       </div>
                       <section id="profile-feed" role="tabpanel" aria-labelledby={`${tab}-tab`}>
-                        {tab === 'topics' && ownTopics.length ? (
-                          <TopicList topics={ownTopics} />
+                        {tab === 'posts' ? (
+                          <Activity mode="posts" onOpen={setSelectedTopic} />
+                        ) : ownTopics.length ? (
+                          <TopicList topics={ownTopics} onOpen={setSelectedTopic} />
                         ) : (
                           <div className="empty-state">
                             <Icon name="message" />
-                            <h2>
-                              {tab === 'posts'
-                                ? 'あなたの言葉が、ここに。'
-                                : 'まだ議題がありません。'}
-                            </h2>
-                            <p>
-                              {tab === 'posts'
-                                ? '意見の投稿機能は準備中です。'
-                                : 'ホームから最初の問いを投稿してみましょう。'}
-                            </p>
+                            <h2>まだ議題がありません。</h2>
+                            <p>ホームから最初の問いを投稿してみましょう。</p>
                           </div>
                         )}
                       </section>

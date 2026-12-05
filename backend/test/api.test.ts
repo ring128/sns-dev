@@ -98,6 +98,19 @@ test('authenticated profiles and topic ownership', async (t) => {
       assert.equal(reload.json().backgroundColor, '#123456')
       assert.equal(reload.json().fontSizeLevel, 5)
       assert.equal(reload.json().name, 'New name')
+      await prisma.user.update({
+        where: { id: userIds[0]! },
+        data: { image: 'https://example.test/google-avatar.png' },
+      })
+      const resetIcon = await app.inject({
+        method: 'PATCH',
+        url: '/api/me',
+        headers,
+        payload: { avatar: null },
+      })
+      assert.equal(resetIcon.statusCode, 200)
+      assert.equal(resetIcon.json().image, null)
+      assert.equal((await app.inject({ url: '/api/me', headers })).json().image, null)
       const other = await app.inject({ url: '/api/me', headers: { cookie: cookies[1]! } })
       assert.equal(other.json().name, 'Test 1')
       const conflict = await app.inject({
@@ -144,6 +157,120 @@ test('authenticated profiles and topic ownership', async (t) => {
       assert(!theirs.json().some((topic: { id: number }) => topic.id === created.json().id))
     })
 
+    await t.test('opinions, empathies, trends and notifications persist per user', async () => {
+      const topic = await prisma.topic.create({
+        data: { title: 'Discussion', authorId: userIds[0]! },
+      })
+      topicIds.push(topic.id)
+      const otherHeaders = { ...headers, cookie: cookies[1]! }
+      const url = '/api/topics/' + topic.id + '/opinions'
+      assert.equal(
+        (
+          await app.inject({
+            method: 'POST',
+            url,
+            headers: { origin: process.env.APP_ORIGIN! },
+            payload: { body: 'Guest' },
+          })
+        ).statusCode,
+        401,
+      )
+      assert.equal(
+        (
+          await app.inject({
+            method: 'POST',
+            url,
+            headers: otherHeaders,
+            payload: { body: '   ' },
+          })
+        ).statusCode,
+        400,
+      )
+      assert.equal(
+        (
+          await app.inject({
+            method: 'POST',
+            url,
+            headers: { ...otherHeaders, origin: 'https://other.test' },
+            payload: { body: 'wrong origin' },
+          })
+        ).statusCode,
+        403,
+      )
+      const created = await app.inject({
+        method: 'POST',
+        url,
+        headers: otherHeaders,
+        payload: { body: 'An opinion' },
+      })
+      assert.equal(created.statusCode, 201, created.body)
+      const opinionId = created.json().id
+      const list = (await app.inject({ url })).json()
+      assert.equal(list.opinions[0].body, 'An opinion')
+      assert.equal(list.opinions[0].author.name, 'Test 1')
+      assert.equal(list.opinions[0].author.email, undefined)
+      const empathyUrl = '/api/opinions/' + opinionId + '/empathy'
+      assert.equal(
+        (
+          await app.inject({
+            method: 'PUT',
+            url: empathyUrl,
+            payload: { active: true },
+            headers: { origin: process.env.APP_ORIGIN! },
+          })
+        ).statusCode,
+        401,
+      )
+      for (let i = 0; i < 2; i++) {
+        const like = await app.inject({
+          method: 'PUT',
+          url: empathyUrl,
+          headers,
+          payload: { active: true },
+        })
+        assert.equal(like.statusCode, 200, like.body)
+        assert.equal(like.json().empathyCount, 1)
+      }
+      assert.equal((await app.inject({ url, headers })).json().opinions[0].empathized, true)
+      const mine = (await app.inject({ url: '/api/me/opinions', headers: otherHeaders })).json()
+      assert(mine.some((item: { id: number }) => item.id === opinionId))
+      const trends = (await app.inject({ url: '/api/trends' })).json()
+      assert(trends.some((item: { id: number }) => item.id === topic.id))
+      const notifications = (await app.inject({ url: '/api/notifications', headers })).json()
+      assert(notifications.some((item: { kind: string }) => item.kind === 'opinion'))
+      const otherNotifications = (
+        await app.inject({ url: '/api/notifications', headers: otherHeaders })
+      ).json()
+      assert.equal(
+        otherNotifications.filter((item: { kind: string }) => item.kind === 'empathy').length,
+        1,
+      )
+      assert.equal(
+        (
+          await app.inject({
+            method: 'POST',
+            url: '/api/notifications/read',
+            headers,
+            payload: {},
+          })
+        ).statusCode,
+        200,
+      )
+      assert(
+        (await app.inject({ url: '/api/notifications', headers }))
+          .json()
+          .every((item: { readAt: string | null }) => item.readAt !== null),
+      )
+      assert.equal((await app.inject({ url: '/api/topics/2147483647/opinions' })).statusCode, 404)
+      const unlike = await app.inject({
+        method: 'PUT',
+        url: empathyUrl,
+        headers,
+        payload: { active: false },
+      })
+      assert.equal(unlike.json().empathyCount, 0)
+    })
+
     await t.test('auth status, bridge cookies and sign-out work', async () => {
       assert.equal((await app.inject({ url: '/api/auth-status' })).json().googleReady, true)
       const session = await app.inject({ url: '/api/auth/get-session', headers })
@@ -184,11 +311,15 @@ test('authenticated profiles and topic ownership', async (t) => {
       assert.ok(stateCookies)
 
       // Only replace the exchange with Google. State, cookies and all DB writes use Better Auth.
-      const google = (await auth.$context).socialProviders.find((provider) => provider.id === 'google')
+      const google = (await auth.$context).socialProviders.find(
+        (provider) => provider.id === 'google',
+      )
       assert.ok(google)
       const subject = randomUUID()
       const email = subject + '@example.test'
-      t.mock.method(google, 'validateAuthorizationCode', async () => ({ accessToken: 'test-token' }))
+      t.mock.method(google, 'validateAuthorizationCode', async () => ({
+        accessToken: 'test-token',
+      }))
       t.mock.method(google, 'getUserInfo', async () => ({
         user: { name: 'Google test user', email, emailVerified: true },
         data: { sub: subject },
@@ -229,7 +360,11 @@ test('authenticated profiles and topic ownership', async (t) => {
         method: 'POST',
         url: '/api/auth/sign-in/social',
         headers: { origin },
-        payload: { provider: 'google', callbackURL: origin, errorCallbackURL: origin + '/?authError=1' },
+        payload: {
+          provider: 'google',
+          callbackURL: origin,
+          errorCallbackURL: origin + '/?authError=1',
+        },
       })
       const state = new URL(start.json().url).searchParams.get('state')
       assert.ok(state)

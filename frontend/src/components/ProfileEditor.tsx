@@ -93,7 +93,7 @@ export function ProfileEditor({
               setImageChanged(true)
             }}
           >
-            {detail ? '画像を削除' : '元のアイコンに戻す'}
+            {detail ? '画像を削除' : '初期アイコンに戻す'}
           </button>
         )}
         <small>PNG / JPEG / WebP・700KBまで</small>
