@@ -8,6 +8,8 @@ datasource db {
 }
 
 model Topic {
+  tags String[] @default([])
+  views Int @default(0)
   id        Int      @id @default(autoincrement())
   title     String
   createdAt DateTime @default(now())
@@ -16,6 +18,7 @@ model Topic {
   author    User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
 
   @@index([authorId])
+  @@index([tags], type: Gin)
 }
 
 model User {

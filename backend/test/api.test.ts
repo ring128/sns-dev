@@ -271,6 +271,71 @@ test('authenticated profiles and topic ownership', async (t) => {
       assert.equal(unlike.json().empathyCount, 0)
     })
 
+    await t.test('tags, search, month dates, view counts and summaries work', async () => {
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/topics',
+        headers,
+        payload: { title: 'Searchable topic', tags: ['#生活', 'ＴＥＳＴ', 'test'] },
+      })
+      assert.equal(created.statusCode, 201, created.body)
+      const topic = created.json()
+      topicIds.push(topic.id)
+      assert.deepEqual(topic.tags, ['生活', 'test'])
+      assert.equal(topic.createdAt, undefined)
+      assert.match(topic.createdMonth, /^\d{4}-\d{2}$/)
+      assert.equal(topic.opinionCount, 0)
+      assert.equal(topic.empathyCount, 0)
+      const search = (
+        await app.inject({ url: '/api/topics', query: { q: 'SEARCHABLE', tag: '#生活' } })
+      ).json()
+      assert.equal(search.length, 1)
+      assert.equal(search[0].id, topic.id)
+      assert.deepEqual(
+        (await app.inject({ url: '/api/topics', query: { q: 'missing', tag: '生活' } })).json(),
+        [],
+      )
+      assert.equal(
+        (
+          await app.inject({
+            method: 'POST',
+            url: '/api/topics',
+            headers,
+            payload: { title: 'bad', tags: [' '] },
+          })
+        ).statusCode,
+        400,
+      )
+      const url = '/api/topics/' + topic.id
+      await Promise.all(
+        Array.from({ length: 5 }, () =>
+          app.inject({
+            method: 'POST',
+            url: url + '/views',
+            headers: { origin: process.env.APP_ORIGIN! },
+          }),
+        ),
+      )
+      const opinion = await app.inject({
+        method: 'POST',
+        url: url + '/opinions',
+        headers,
+        payload: { body: 'Count this' },
+      })
+      await app.inject({
+        method: 'PUT',
+        url: '/api/opinions/' + opinion.json().id + '/empathy',
+        headers,
+        payload: { active: true },
+      })
+      const detail = (await app.inject({ url: url + '/opinions' })).json()
+      assert.equal(detail.topic.views, 5)
+      assert.equal(detail.topic.opinionCount, 1)
+      assert.equal(detail.topic.empathyCount, 1)
+      assert.equal(detail.opinions[0].createdAt, undefined)
+      assert.match(detail.opinions[0].createdMonth, /^\d{4}-\d{2}$/)
+    })
+
     await t.test('auth status, bridge cookies and sign-out work', async () => {
       assert.equal((await app.inject({ url: '/api/auth-status' })).json().googleReady, true)
       const session = await app.inject({ url: '/api/auth/get-session', headers })
