@@ -2,7 +2,9 @@ import { betterAuth } from 'better-auth'
 import { prismaAdapter } from 'better-auth/adapters/prisma'
 import { prisma } from './prisma.js'
 
-export const appOrigin = process.env.APP_ORIGIN ?? 'http://localhost:5173'
+export const appOrigin = new URL(
+  process.env.APP_ORIGIN || process.env.RENDER_EXTERNAL_URL || 'http://localhost:5173',
+).origin
 export const googleReady = Boolean(
   process.env.GOOGLE_CLIENT_ID &&
   process.env.GOOGLE_CLIENT_SECRET &&
@@ -12,6 +14,7 @@ export const googleReady = Boolean(
 export const auth = betterAuth({
   baseURL: appOrigin,
   trustedOrigins: [appOrigin],
+  onAPIError: { errorURL: `${appOrigin}/?authError=1` },
   socialProviders: googleReady
     ? {
         google: {

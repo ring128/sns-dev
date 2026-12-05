@@ -1,11 +1,26 @@
 import Fastify from 'fastify'
+import fastifyStatic from '@fastify/static'
+import { fileURLToPath } from 'node:url'
 import { prisma } from './lib/prisma.js'
 import { fromNodeHeaders } from 'better-auth/node'
 import { auth, appOrigin, googleReady } from './lib/auth.js'
 import { getViewer, validImage } from './lib/profile.js'
 
 export const app = Fastify({
-  logger: true,
+  logger: {
+    serializers: {
+      req(request) {
+        // OAuth callback URLs carry a one-time code and state in the query string.
+        const url = request.url
+        return {
+          method: request.method,
+          url: url.startsWith('/api/auth/') ? url.replace(/\?.*$/, '') : url,
+          host: request.host,
+          remoteAddress: request.ip,
+        }
+      },
+    },
+  },
   bodyLimit: 2_000_000,
   ajv: { customOptions: { removeAdditional: false } },
 })
@@ -157,8 +172,17 @@ app.post<{ Body: { title: string } }>(
   }, // Save the topic and return it
 ) // Register the topic creation endpoint
 
+if (process.env.NODE_ENV === 'production') {
+  app.register(fastifyStatic, {
+    root: fileURLToPath(new URL('../../frontend/dist/', import.meta.url)),
+  })
+}
+
 if (process.env.NODE_ENV !== 'test')
-  app.listen({ port: 3000, host: '127.0.0.1' }).catch((error) => {
+  app.listen({
+    port: Number(process.env.PORT || 3000),
+    host: process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1',
+  }).catch((error) => {
     app.log.error(error)
     process.exit(1)
   }) // Start the server; log the error and exit if startup fails

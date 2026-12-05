@@ -45,10 +45,23 @@ function App() {
   const currentAppearance = useRef(appearance)
   const pendingAppearance = useRef<Appearance | null>(null)
   const savingAppearance = useRef(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (!params.has('authError')) return ''
+    return params.get('error') === 'access_denied'
+      ? 'Googleログインがキャンセルされました。'
+      : 'ログインが完了しませんでした。もう一度お試しください。'
+  })
   const [submitting, setSubmitting] = useState(false)
   const [authBusy, setAuthBusy] = useState(false)
   const viewerId = viewer?.id
+
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    if (!url.searchParams.has('authError')) return
+    for (const key of ['authError', 'error', 'error_description']) url.searchParams.delete(key)
+    window.history.replaceState(window.history.state, '', url)
+  }, [])
 
   useEffect(() => {
     const root = document.documentElement
@@ -281,11 +294,6 @@ function App() {
         {error && (
           <p className="error page-error" role="alert">
             {error}
-          </p>
-        )}
-        {new URLSearchParams(window.location.search).has('authError') && (
-          <p className="error page-error" role="alert">
-            ログインが完了しませんでした。もう一度お試しください。
           </p>
         )}
 

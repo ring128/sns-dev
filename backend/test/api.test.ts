@@ -15,6 +15,7 @@ process.env.APP_ORIGIN = 'http://localhost:5173'
 
 const { app } = await import('../src/server.js')
 const { prisma } = await import('../src/lib/prisma.js')
+const { auth } = await import('../src/lib/auth.js')
 
 test('authenticated profiles and topic ownership', async (t) => {
   const userIds = [randomUUID(), randomUUID()]
@@ -159,7 +160,7 @@ test('authenticated profiles and topic ownership', async (t) => {
       assert.equal((await app.inject({ url: '/api/me', headers })).statusCode, 401)
     })
 
-    await t.test('Google sign-in builds the expected callback and sets OAuth cookies', async () => {
+    await t.test('Google callback creates an account and a usable session', async (t) => {
       const signIn = await app.inject({
         method: 'POST',
         url: '/api/auth/sign-in/social',
@@ -177,7 +178,71 @@ test('authenticated profiles and topic ownership', async (t) => {
         'http://localhost:5173/api/auth/callback/google',
       )
       assert.equal(url.searchParams.get('client_id'), process.env.GOOGLE_CLIENT_ID)
-      assert(signIn.headers['set-cookie'])
+      const state = url.searchParams.get('state')
+      assert.ok(state)
+      const stateCookies = signIn.cookies.map(({ name, value }) => name + '=' + value).join('; ')
+      assert.ok(stateCookies)
+
+      // Only replace the exchange with Google. State, cookies and all DB writes use Better Auth.
+      const google = (await auth.$context).socialProviders.find((provider) => provider.id === 'google')
+      assert.ok(google)
+      const subject = randomUUID()
+      const email = subject + '@example.test'
+      t.mock.method(google, 'validateAuthorizationCode', async () => ({ accessToken: 'test-token' }))
+      t.mock.method(google, 'getUserInfo', async () => ({
+        user: { name: 'Google test user', email, emailVerified: true },
+        data: { sub: subject },
+      }))
+      t.after(async () => {
+        await prisma.user.deleteMany({ where: { email } })
+      })
+
+      const callback = await app.inject({
+        url: '/api/auth/callback/google',
+        query: { state, code: 'test-code' },
+        headers: { cookie: stateCookies },
+      })
+      assert.equal(callback.statusCode, 302)
+      assert.equal(callback.headers.location, process.env.APP_ORIGIN)
+      const cookie = callback.cookies.map(({ name, value }) => name + '=' + value).join('; ')
+      const me = await app.inject({ url: '/api/me', headers: { cookie } })
+      assert.equal(me.statusCode, 200)
+      assert.equal(me.json().name, 'Google test user')
+      const account = await prisma.account.findFirstOrThrow({
+        where: { providerId: 'google', accountId: subject },
+      })
+      assert.equal(account.userId, me.json().id)
+      const topic = await app.inject({
+        method: 'POST',
+        url: '/api/topics',
+        headers: { cookie, origin: process.env.APP_ORIGIN! },
+        payload: { title: 'Google login test' },
+      })
+      assert.equal(topic.statusCode, 201)
+      topicIds.push(topic.json().id)
+      assert.equal(topic.json().authorId, account.userId)
+    })
+
+    await t.test('Google consent cancellation returns to the app', async () => {
+      const origin = process.env.APP_ORIGIN!
+      const start = await app.inject({
+        method: 'POST',
+        url: '/api/auth/sign-in/social',
+        headers: { origin },
+        payload: { provider: 'google', callbackURL: origin, errorCallbackURL: origin + '/?authError=1' },
+      })
+      const state = new URL(start.json().url).searchParams.get('state')
+      assert.ok(state)
+      const cancelled = await app.inject({
+        url: '/api/auth/callback/google',
+        query: { state, error: 'access_denied' },
+        headers: { cookie: start.cookies.map(({ name, value }) => name + '=' + value).join('; ') },
+      })
+      assert.equal(cancelled.statusCode, 302)
+      const destination = new URL(String(cancelled.headers.location))
+      assert.equal(destination.origin, origin)
+      assert.equal(destination.searchParams.get('authError'), '1')
+      assert.equal(destination.searchParams.get('error'), 'access_denied')
     })
   } finally {
     await prisma.topic.deleteMany({ where: { id: { in: topicIds } } })
