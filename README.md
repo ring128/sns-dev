@@ -31,50 +31,17 @@
 
 開発時はViteが画面を配信し、`/api` をFastifyに転送します。本番ではFastifyがビルド済みの画面とAPIを同じドメインから配信します。データベースには議題・意見・共感・ユーザー・セッション・プロフィール・通知を保存します。
 
-## ローカル開発
+## アプリケーション構成
 
-Node.js 22.23系と、接続可能なPostgreSQLを用意してください。リポジトリ直下から依存関係をインストールします。
+フロントエンドは議題一覧・意見欄・プロフィール・設定をコンポーネントで構成しています。画面ごとにURLを持ち、議題の共有、検索条件の保持、ブラウザ履歴による移動に対応しています。
 
-```bash
-npm ci --prefix backend
-npm ci --prefix frontend
-cp backend/.env.example backend/.env
-```
+バックエンドでは、議題・プロフィールを扱うAPIと、意見・共感・通知を扱うAPIを分けています。入力検証とセッション確認はAPI側で行い、認証が必要な操作を制御しています。
 
-`backend/.env` の `DATABASE_URL` に開発用DBの接続URLを設定し、Prisma Clientの生成とマイグレーションを実行します。
+共感は意見とユーザーの組み合わせで一意に保存します。意見・共感の保存と通知の作成にはトランザクションを使用します。DB構造の変更はPrismaのマイグレーションで管理しています。
 
-```bash
-cd backend
-npx prisma generate --config prisma7.config.ts
-npx prisma migrate deploy --config prisma7.config.ts
-npm run dev
-```
+## 検証
 
-別のターミナルで、リポジトリ直下からフロントエンドを起動します。
-
-```bash
-cd frontend
-npm run dev
-```
-
-画面は `http://localhost:5173/home`、APIは `http://127.0.0.1:3000/api/health` から確認できます。Googleログインを利用する場合は、OAuthクライアントと認証用の環境変数を設定してください。[Google認証の設定](backend/GOOGLE_AUTH.md)
-
-## コード構成と検証
-
-| パス | 役割 |
-| --- | --- |
-| `backend/prisma/schema.prisma` | データモデル |
-| `backend/prisma/migrations/` | DB構造の変更履歴 |
-| `backend/src/server.ts` | 認証・プロフィール・議題API、サーバー起動 |
-| `backend/src/lib/discussions.ts` | 意見・共感・トレンド・通知API |
-| `backend/src/lib/topics.ts` | タグの正規化、議題の集計 |
-| `frontend/src/App.tsx` | ナビゲーションと各画面の組み立て |
-| `frontend/src/components/` | 議題一覧・意見欄・プロフィール・設定などのUI |
-| `frontend/src/lib/navigation.ts` | URL・ブラウザ履歴・スクロール位置の管理 |
-
-フロントエンドの `npm run build` で型チェックとビルド、`npm run lint` で静的解析を実行します。バックエンドの `npm test` はDBを使う統合テストです。マイグレーションを適用した専用DBを用意し、DB名が `_test` で終わる接続URLを `TEST_DATABASE_URL` に設定して実行してください。
-
-Renderの環境変数・ビルド・起動コマンドは公開設定の手順を参照してください。アプリのDB接続には `DATABASE_URL`、公開環境でのマイグレーションには `DIRECT_URL` を使用します。[Renderの設定](backend/RENDER.md)
+APIの統合テストでは、認証・投稿・プロフィール保存・共感の重複防止・通知の閲覧権限・タグ検索・閲覧数の加算を確認しています。フロントエンドにはTypeScriptによる型チェックと静的解析を使用しています。
 
 ## 変更履歴
 
@@ -88,7 +55,7 @@ Renderの環境変数・ビルド・起動コマンドは公開設定の手順�
 - 初期アイコンへの変更が保存されない不具合を修正。
 - Renderでの画面・API配信と、直接接続によるマイグレーションに対応。
 
-### 初期実装
+### 2026-12-03以前
 
 - 一文の議題の投稿・一覧表示とPostgreSQLへの保存を実装。
 - Google認証、プロフィール編集、背景色・文字サイズの設定を追加。
