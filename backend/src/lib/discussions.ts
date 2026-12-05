@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import { publicTopic, topicSummaries } from './topics.js'
 import { prisma } from './prisma.js'
 import { auth, appOrigin } from './auth.js'
 import { fromNodeHeaders } from 'better-auth/node'
@@ -32,9 +33,10 @@ export function registerDiscussions(app: FastifyInstance) {
         },
       })
       return {
-        topic,
-        opinions: opinions.map(({ empathies, _count, ...opinion }) => ({
+        topic: (await topicSummaries([topic]))[0],
+        opinions: opinions.map(({ empathies, _count, createdAt, ...opinion }) => ({
           ...opinion,
+          createdMonth: createdAt.toISOString().slice(0, 7),
           empathyCount: _count.empathies,
           empathized: empathies.length > 0,
         })),
@@ -80,7 +82,7 @@ export function registerDiscussions(app: FastifyInstance) {
         }
         return created
       })
-      return reply.code(201).send(opinion)
+      return reply.code(201).send(publicTopic(opinion))
     },
   )
 
@@ -140,11 +142,16 @@ export function registerDiscussions(app: FastifyInstance) {
     reply.header('Cache-Control', 'no-store')
     const user = await session(request.headers)
     if (!user) return reply.code(401).send({ error: 'ログインしてください' })
-    return prisma.opinion.findMany({
+    const opinions = await prisma.opinion.findMany({
       where: { authorId: user.id },
       orderBy: { createdAt: 'desc' },
       include: { topic: true },
     })
+    return opinions.map(({ createdAt, topic, ...opinion }) => ({
+      ...opinion,
+      createdMonth: createdAt.toISOString().slice(0, 7),
+      topic: publicTopic(topic),
+    }))
   })
 
   app.get('/api/trends', async () => {
@@ -161,19 +168,24 @@ export function registerDiscussions(app: FastifyInstance) {
       },
       orderBy: { createdAt: 'desc' },
     })
-    return topics.sort((a, b) => b._count.opinions - a._count.opinions).slice(0, 20)
+    return topicSummaries(topics.sort((a, b) => b._count.opinions - a._count.opinions).slice(0, 20))
   })
 
   app.get('/api/notifications', async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
     const user = await session(request.headers)
     if (!user) return reply.code(401).send({ error: 'ログインしてください' })
-    return prisma.notification.findMany({
+    const notices = await prisma.notification.findMany({
       where: { recipientId: user.id },
       orderBy: { createdAt: 'desc' },
       take: 50,
       include: { actor: { select: { name: true } }, opinion: { include: { topic: true } } },
     })
+    return notices.map(({ createdAt, opinion, ...notice }) => ({
+      ...notice,
+      createdMonth: createdAt.toISOString().slice(0, 7),
+      opinion: { ...opinion, createdAt: undefined, topic: publicTopic(opinion.topic) },
+    }))
   })
 
   app.post('/api/notifications/read', async (request, reply) => {

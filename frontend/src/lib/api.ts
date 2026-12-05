@@ -9,7 +9,15 @@ export type Viewer = Appearance & {
   details: string
   detailImage: string | null
 }
-export type Topic = { id: number; title: string; createdAt?: string }
+export type Topic = {
+  id: number
+  title: string
+  createdMonth?: string
+  tags?: string[]
+  views?: number
+  opinionCount?: number
+  empathyCount?: number
+}
 
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(path, { credentials: 'same-origin', ...options })

@@ -145,20 +145,42 @@ export function AppearanceSettings({
       )}
       <div className="font-setting">
         <label htmlFor="font-size">文字サイズ</label>
-        <input
-          id="font-size"
-          type="range"
-          min="1"
-          max="5"
-          step="1"
-          value={appearance.fontSizeLevel}
-          aria-valuetext={sizes[appearance.fontSizeLevel - 1]}
-          onChange={(event) => onChange({ fontSizeLevel: event.target.valueAsNumber })}
-        />
-        <div className="size-labels" aria-hidden="true">
-          <span>小</span>
-          <span>中</span>
-          <span>大</span>
+        <div className="font-slider-row">
+          <span className="font-sample-small" aria-hidden="true">
+            Aa
+          </span>
+          <div className="font-slider">
+            <div
+              className="font-slider-track"
+              aria-hidden="true"
+              style={{
+                background: `linear-gradient(to right, #2196ed ${(appearance.fontSizeLevel - 1) * 25}%, #91d0fa ${(appearance.fontSizeLevel - 1) * 25}%)`,
+              }}
+            >
+              {[1, 2, 3, 4, 5].map((level) => (
+                <i
+                  key={level}
+                  style={{
+                    left: (level - 1) * 25 + '%',
+                    background: level <= appearance.fontSizeLevel ? '#2196ed' : '#91d0fa',
+                  }}
+                />
+              ))}
+            </div>
+            <input
+              id="font-size"
+              type="range"
+              min="1"
+              max="5"
+              step="1"
+              value={appearance.fontSizeLevel}
+              aria-valuetext={sizes[appearance.fontSizeLevel - 1]}
+              onChange={(event) => onChange({ fontSizeLevel: event.target.valueAsNumber })}
+            />
+          </div>
+          <span className="font-sample-large" aria-hidden="true">
+            Aa
+          </span>
         </div>
       </div>
     </fieldset>

@@ -5,6 +5,7 @@ import { prisma } from './lib/prisma.js'
 import { fromNodeHeaders } from 'better-auth/node'
 import { auth, appOrigin, googleReady } from './lib/auth.js'
 import { getViewer, validImage } from './lib/profile.js'
+import { normalizeTag, topicSummaries } from './lib/topics.js'
 import { registerDiscussions } from './lib/discussions.js'
 
 export const app = Fastify({
@@ -136,18 +137,69 @@ app.patch<{ Body: ProfileInput }>(
 app.get('/api/me/topics', async (request, reply) => {
   const user = await currentUser(request.headers)
   if (!user) return reply.code(401).send({ error: 'ログインしてください' })
-  return prisma.topic.findMany({ where: { authorId: user.id }, orderBy: { createdAt: 'desc' } })
+  return topicSummaries(
+    await prisma.topic.findMany({ where: { authorId: user.id }, orderBy: { createdAt: 'desc' } }),
+  )
 })
 
 app.get('/api/health', async () => {
   return { status: 'ok' }
 }) // health check endpoint
 
-app.get('/api/topics', async () => {
-  return prisma.topic.findMany({ orderBy: { createdAt: 'desc' } })
-}) // endpoint to get all topics
+app.get<{ Querystring: { q?: string; tag?: string } }>(
+  '/api/topics',
+  {
+    schema: {
+      querystring: {
+        type: 'object',
+        properties: {
+          q: { type: 'string', maxLength: 200 },
+          tag: { type: 'string', maxLength: 40 },
+        },
+      },
+    },
+  },
+  async (request) => {
+    const q = request.query.q?.trim()
+    const tag = normalizeTag(request.query.tag ?? '')
+    return topicSummaries(
+      await prisma.topic.findMany({
+        where: {
+          ...(q ? { title: { contains: q, mode: 'insensitive' as const } } : {}),
+          ...(tag ? { tags: { has: tag } } : {}),
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    )
+  },
+)
 
-app.post<{ Body: { title: string } }>(
+app.post<{ Params: { id: number } }>(
+  '/api/topics/:id/views',
+  {
+    schema: {
+      params: {
+        type: 'object',
+        required: ['id'],
+        properties: {
+          id: { type: 'integer', minimum: 1, maximum: 2147483647 },
+        },
+      },
+    },
+  },
+  async (request, reply) => {
+    if (request.headers.origin !== appOrigin)
+      return reply.code(403).send({ error: '送信元が不正です' })
+    const changed = await prisma.topic.updateMany({
+      where: { id: request.params.id },
+      data: { views: { increment: 1 } },
+    })
+    if (!changed.count) return reply.code(404).send({ error: '議題が見つかりません' })
+    return prisma.topic.findUnique({ where: { id: request.params.id }, select: { views: true } })
+  },
+)
+
+app.post<{ Body: { title: string; tags?: string[] } }>(
   '/api/topics',
   {
     schema: {
@@ -157,6 +209,11 @@ app.post<{ Body: { title: string } }>(
         additionalProperties: false,
         properties: {
           title: { type: 'string', minLength: 1, maxLength: 200 },
+          tags: {
+            type: 'array',
+            maxItems: 5,
+            items: { type: 'string', minLength: 1, maxLength: 40 },
+          },
         },
       },
     },
@@ -168,14 +225,33 @@ app.post<{ Body: { title: string } }>(
     if (!user) return reply.code(401).send({ error: '投稿するにはログインしてください' })
     const title = request.body.title.trim()
     if (!title) return reply.code(400).send({ error: '議題を入力してください' })
-    const topic = await prisma.topic.create({ data: { title, authorId: user.id } })
-    return reply.code(201).send(topic)
+    const tags = [...new Set((request.body.tags ?? []).map(normalizeTag))]
+    if (tags.some((tag) => !tag || tag.length > 30 || /[\s#]/u.test(tag))) {
+      return reply.code(400).send({ error: 'タグは空白・#を含めず30文字以内で入力してください' })
+    }
+    const topic = await prisma.topic.create({ data: { title, tags, authorId: user.id } })
+    return reply.code(201).send((await topicSummaries([topic]))[0])
   }, // Save the topic and return it
 ) // Register the topic creation endpoint
 
 registerDiscussions(app)
 
 if (process.env.NODE_ENV === 'production') {
+  app.get('/', async (request, reply) =>
+    reply.redirect(
+      '/home' + (request.url.includes('?') ? request.url.slice(request.url.indexOf('?')) : ''),
+    ),
+  )
+  app.get('/home', async (_request, reply) => reply.sendFile('index.html'))
+  app.get('/favicon.svg', async (_request, reply) => reply.sendFile('favicon.svg'))
+  for (const path of ['/trend', '/settings', '/profile', '/notifications']) {
+    app.get(path, async (_request, reply) => reply.sendFile('index.html'))
+  }
+  app.get<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    if (!/^[1-9]\d*$/.test(request.params.id))
+      return reply.code(404).send({ error: 'ページが見つかりません' })
+    return reply.sendFile('index.html')
+  })
   app.register(fastifyStatic, {
     root: fileURLToPath(new URL('../../frontend/dist/', import.meta.url)),
   })

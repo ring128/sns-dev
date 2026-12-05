@@ -1,11 +1,13 @@
 import { useEffect, useState, type SubmitEvent } from 'react'
 import { api, jsonRequest, type Topic, type Viewer } from '../lib/api'
 import { Avatar } from './Icons'
+import { useTopicViews } from '../lib/topicViews'
+import { TopicTags } from './TopicList'
 
 type Opinion = {
   id: number
   body: string
-  createdAt: string
+  createdMonth: string
   empathyCount: number
   empathized: boolean
   author: { name: string; profile: { handle: string; avatar: string | null } | null }
@@ -15,11 +17,15 @@ export function Discussion({
   topic,
   viewer,
   onBack,
+  onTag,
 }: {
   topic: Topic
   viewer: Viewer | null
   onBack: () => void
+  onTag: (tag: string) => void
 }) {
+  const { ref, views } = useTopicViews<HTMLElement>(topic.id, topic.views)
+  const [detail, setDetail] = useState(topic)
   const [opinions, setOpinions] = useState<Opinion[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -29,9 +35,12 @@ export function Discussion({
 
   useEffect(() => {
     let active = true
-    api<{ opinions: Opinion[] }>('/api/topics/' + topic.id + '/opinions')
+    api<{ topic: Topic; opinions: Opinion[] }>('/api/topics/' + topic.id + '/opinions')
       .then((data) => {
-        if (active) setOpinions(data.opinions)
+        if (active) {
+          setOpinions(data.opinions)
+          setDetail(data.topic)
+        }
       })
       .catch((error) => {
         if (active) setError(error.message)
@@ -52,8 +61,11 @@ export function Discussion({
     try {
       await api('/api/topics/' + topic.id + '/opinions', jsonRequest('POST', { body }))
       setBody('')
-      const data = await api<{ opinions: Opinion[] }>('/api/topics/' + topic.id + '/opinions')
+      const data = await api<{ topic: Topic; opinions: Opinion[] }>(
+        '/api/topics/' + topic.id + '/opinions',
+      )
       setOpinions(data.opinions)
+      setDetail(data.topic)
     } catch (error) {
       setError(error instanceof Error ? error.message : '投稿できませんでした')
     } finally {
@@ -69,6 +81,10 @@ export function Discussion({
         '/api/opinions/' + opinion.id + '/empathy',
         jsonRequest('PUT', { active: !opinion.empathized }),
       )
+      setDetail((item) => ({
+        ...item,
+        empathyCount: (item.empathyCount ?? 0) + (saved.empathized ? 1 : -1),
+      }))
       setOpinions((items) =>
         items.map((item) => (item.id === opinion.id ? { ...item, ...saved } : item)),
       )
@@ -80,11 +96,18 @@ export function Discussion({
   }
 
   return (
-    <section className="discussion">
+    <section className="discussion" ref={ref}>
       <button className="text-button" onClick={onBack}>
         一覧に戻る
       </button>
-      <h2>{topic.title}</h2>
+      <h2>{detail.title || (loading ? '議題を読み込み中…' : '議題を表示できません')}</h2>
+      {detail.createdMonth && <time>{detail.createdMonth.replace('-', '年')}月</time>}
+      <TopicTags tags={detail.tags ?? []} onTag={onTag} />
+      <div className="topic-meta">
+        <span>意見 {detail.opinionCount ?? 0}件</span>
+        <span>閲覧 {Math.max(views, detail.views ?? 0)}回</span>
+        <span>総共感 {detail.empathyCount ?? 0}件</span>
+      </div>
       <h3>意見</h3>
       {error && (
         <p className="error" role="alert">
@@ -102,9 +125,7 @@ export function Discussion({
               <div className="opinion-author">
                 <Avatar image={opinion.author.profile?.avatar} />
                 <strong>{opinion.author.name}</strong>
-                <time dateTime={opinion.createdAt}>
-                  {new Date(opinion.createdAt).toLocaleString('ja-JP')}
-                </time>
+                <time>{opinion.createdMonth.replace('-', '年')}月</time>
               </div>
               <p className="opinion-body">{opinion.body}</p>
               <button
@@ -128,12 +149,15 @@ export function Discussion({
           maxLength={2000}
           rows={4}
           required
-          disabled={!viewer || posting}
+          disabled={!viewer || posting || loading || !detail.title}
           placeholder={
             viewer ? '意見を書く（2000文字まで）' : '意見を投稿するにはログインしてください'
           }
         />
-        <button className="primary-button" disabled={!viewer || posting || !body.trim()}>
+        <button
+          className="primary-button"
+          disabled={!viewer || posting || loading || !detail.title || !body.trim()}
+        >
           {posting ? '投稿中…' : '意見を投稿'}
         </button>
       </form>

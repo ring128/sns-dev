@@ -6,42 +6,35 @@ import { AppearanceSettings } from './components/AppearanceSettings'
 import { readAppearance, prefersLightText } from './lib/appearance'
 import { Discussion } from './components/Discussion'
 import { Activity } from './components/Activity'
+import { TopicList } from './components/TopicList'
+import { useNavigation } from './lib/navigation'
 import './App.css'
 
 type Page = 'home' | 'trend' | 'settings' | 'profile' | 'notifications'
 type ProfileView = 'overview' | 'details' | 'edit' | 'edit-details'
 
-function TopicList({ topics, onOpen }: { topics: Topic[]; onOpen: (topic: Topic) => void }) {
-  return (
-    <ul className="topic-list">
-      {topics.map((topic) => (
-        <li key={topic.id} className="topic-card">
-          <span className="topic-label">議題</span>
-          <h2>
-            <button className="topic-link" onClick={() => onOpen(topic)}>
-              {topic.title}
-            </button>
-          </h2>
-          <div className="topic-meta">
-            <Icon name="message" />
-            <span>意見を交わそう</span>
-            {topic.createdAt && (
-              <time dateTime={topic.createdAt}>
-                {new Date(topic.createdAt).toLocaleDateString('ja-JP')}
-              </time>
-            )}
-          </div>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
 function App() {
-  const [selectedTopic, setSelectedTopic] = useState<Topic | null>(null)
+  const { url, navigate: navigateUrl, back } = useNavigation()
+  const postId = /^\/[1-9]\d*$/.test(url.pathname) ? Number(url.pathname.slice(1)) : null
+  const selectedTopic: Topic | null = postId ? { id: postId, title: '' } : null
+  const page: Page = (
+    ['trend', 'settings', 'profile', 'notifications'].includes(url.pathname.slice(1))
+      ? url.pathname.slice(1)
+      : 'home'
+  ) as Page
+  const search = url.searchParams.get('q') ?? ''
+  const tag = url.searchParams.get('tag') ?? ''
+  const knownRoute =
+    postId !== null ||
+    ['/', '/home', '/trend', '/settings', '/profile', '/notifications'].includes(url.pathname)
+  function openTopic(topic: Topic) {
+    navigateUrl('/' + topic.id)
+  }
+  function searchTag(tag: string) {
+    navigateUrl('/home?' + new URLSearchParams({ tag }))
+  }
   const [trends, setTrends] = useState<Topic[]>([])
   const [unread, setUnread] = useState(0)
-  const [page, setPage] = useState<Page>('home')
   const [profileView, setProfileView] = useState<ProfileView>('overview')
   const [tab, setTab] = useState<'posts' | 'topics'>('posts')
   const [viewer, setViewer] = useState<Viewer | null>(null)
@@ -118,7 +111,7 @@ function App() {
 
   useEffect(() => {
     let active = true
-    api<Topic[]>('/api/topics')
+    api<Topic[]>('/api/topics?' + new URLSearchParams({ q: search, tag }))
       .then((data) => {
         if (active) setTopics(data)
       })
@@ -131,7 +124,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [])
+  }, [search, tag, url.pathname])
 
   useEffect(() => {
     if (!viewerId) return
@@ -146,7 +139,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [viewerId])
+  }, [viewerId, postId])
 
   useEffect(() => {
     let active = true
@@ -162,7 +155,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [page, selectedTopic])
+  }, [page, postId])
 
   useEffect(() => {
     if (!viewerId) return
@@ -184,8 +177,7 @@ function App() {
   }, [viewerId, page])
 
   function navigate(next: Page) {
-    setSelectedTopic(null)
-    setPage(next)
+    navigateUrl('/' + next)
     setProfileView('overview')
     setError('')
   }
@@ -198,7 +190,7 @@ function App() {
         '/api/auth/sign-in/social',
         jsonRequest('POST', {
           provider: 'google',
-          callbackURL: window.location.origin,
+          callbackURL: window.location.href,
           errorCallbackURL: `${window.location.origin}/?authError=1`,
         }),
       )
@@ -217,7 +209,7 @@ function App() {
       setViewer(null)
       setUnread(0)
       setOwnTopics([])
-      setPage('home')
+      navigateUrl('/home')
       setProfileView('overview')
     } catch {
       setError('ログアウトできませんでした')
@@ -237,8 +229,16 @@ function App() {
     setSubmitting(true)
     setError('')
     try {
-      const topic = await api<Topic>('/api/topics', jsonRequest('POST', { title }))
-      setTopics((items) => [topic, ...items])
+      const tags = String(new FormData(form).get('tags') ?? '')
+        .split(/[\s,、]+/u)
+        .filter(Boolean)
+      const topic = await api<Topic>('/api/topics', jsonRequest('POST', { title, tags }))
+      if (
+        (!search || topic.title.toLocaleLowerCase().includes(search.toLocaleLowerCase())) &&
+        (!tag || topic.tags?.includes(tag.normalize('NFKC').replace(/^#/, '').toLocaleLowerCase()))
+      ) {
+        setTopics((items) => [topic, ...items])
+      }
       setOwnTopics((items) => [topic, ...items])
       form.reset()
     } catch (error) {
@@ -359,18 +359,27 @@ function App() {
           </p>
         )}
 
+        {!knownRoute && (
+          <section className="empty-state">
+            <h2>ページが見つかりません</h2>
+            <button className="text-button" onClick={() => navigate('home')}>
+              ホームへ
+            </button>
+          </section>
+        )}
         {selectedTopic && (
           <Discussion
             key={selectedTopic.id}
             topic={selectedTopic}
             viewer={viewer}
-            onBack={() => setSelectedTopic(null)}
+            onBack={back}
+            onTag={searchTag}
           />
         )}
         {!selectedTopic && page === 'notifications' && viewer && (
-          <Activity mode="notifications" onOpen={setSelectedTopic} onRead={() => setUnread(0)} />
+          <Activity mode="notifications" onOpen={openTopic} onRead={() => setUnread(0)} />
         )}
-        {!selectedTopic && page === 'home' && (
+        {knownRoute && !selectedTopic && page === 'home' && (
           <>
             <section className="composer">
               <Avatar image={viewer?.image} />
@@ -384,6 +393,14 @@ function App() {
                   placeholder="答えがひとつじゃない問いを。"
                   disabled={!viewer}
                 />
+                <label htmlFor="topic-tags">タグ（5個まで・空白またはカンマ区切り）</label>
+                <input
+                  id="topic-tags"
+                  name="tags"
+                  maxLength={200}
+                  disabled={!viewer}
+                  placeholder="例：暮らし 哲学"
+                />
                 <div className="composer-bottom">
                   <span>
                     {viewer ? '一文の議題を、みんなに。' : '投稿するにはログインしてください'}
@@ -394,6 +411,36 @@ function App() {
                 </div>
               </form>
             </section>
+            <form
+              className="search-form"
+              onSubmit={(event) => {
+                event.preventDefault()
+                const data = new FormData(event.currentTarget)
+                navigateUrl(
+                  '/home?' +
+                    new URLSearchParams({
+                      q: String(data.get('q') ?? '').trim(),
+                      tag: String(data.get('tag') ?? '').trim(),
+                    }),
+                )
+              }}
+              key={search + ':' + tag}
+            >
+              <label>
+                単語
+                <input name="q" defaultValue={search} maxLength={200} placeholder="議題を検索" />
+              </label>
+              <label>
+                タグ
+                <input name="tag" defaultValue={tag} maxLength={40} placeholder="タグ名" />
+              </label>
+              <button className="secondary-button">検索</button>
+              {(search || tag) && (
+                <button type="button" className="text-button" onClick={() => navigate('home')}>
+                  解除
+                </button>
+              )}
+            </form>
             <div className="feed-heading">
               <h2>みんなの議題</h2>
               <span>新しい順</span>
@@ -401,12 +448,11 @@ function App() {
             {topicsLoading ? (
               <p className="empty-state">議題を読み込み中…</p>
             ) : topics.length ? (
-              <TopicList topics={topics} onOpen={setSelectedTopic} />
+              <TopicList topics={topics} onOpen={openTopic} onTag={searchTag} />
             ) : (
               <div className="empty-state">
                 <Icon name="message" />
-                <h2>まだ、問いのない場所。</h2>
-                <p>最初の議題を投稿してみませんか。</p>
+                <h2>{search || tag ? '一致する議題がありません。' : 'まだ議題がありません。'}</h2>
               </div>
             )}
           </>
@@ -416,7 +462,7 @@ function App() {
           <section>
             <p className="feed-heading">過去7日間に意見が多く投稿された議題</p>
             {trends.length ? (
-              <TopicList topics={trends} onOpen={setSelectedTopic} />
+              <TopicList topics={trends} onOpen={openTopic} onTag={searchTag} />
             ) : (
               <p className="empty-state">まだトレンドの議題はありません。</p>
             )}
@@ -537,9 +583,9 @@ function App() {
                       </div>
                       <section id="profile-feed" role="tabpanel" aria-labelledby={`${tab}-tab`}>
                         {tab === 'posts' ? (
-                          <Activity mode="posts" onOpen={setSelectedTopic} />
+                          <Activity mode="posts" onOpen={openTopic} />
                         ) : ownTopics.length ? (
-                          <TopicList topics={ownTopics} onOpen={setSelectedTopic} />
+                          <TopicList topics={ownTopics} onOpen={openTopic} onTag={searchTag} />
                         ) : (
                           <div className="empty-state">
                             <Icon name="message" />
