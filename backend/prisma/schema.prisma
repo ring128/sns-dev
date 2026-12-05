@@ -11,6 +11,7 @@ model Topic {
   id        Int      @id @default(autoincrement())
   title     String
   createdAt DateTime @default(now())
+  opinions  Opinion[]
   authorId  String?
   author    User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
 
@@ -29,6 +30,10 @@ model User {
   accounts      Account[]
   profile       Profile?
   topics        Topic[]
+  opinions      Opinion[]
+  empathies     Empathy[]
+  notifications Notification[] @relation("recipient")
+  actions       Notification[] @relation("actor")
 
   @@map("user")
 }
@@ -91,4 +96,42 @@ model Verification {
 
   @@index([identifier])
   @@map("verification")
+}
+
+model Opinion {
+  id Int @id @default(autoincrement())
+  body String
+  createdAt DateTime @default(now())
+  topicId Int
+  authorId String
+  topic Topic @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  author User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  empathies Empathy[]
+  notifications Notification[]
+  @@index([topicId, createdAt])
+  @@index([authorId, createdAt])
+}
+
+model Empathy {
+  opinionId Int
+  userId String
+  opinion Opinion @relation(fields: [opinionId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([opinionId, userId])
+  @@index([userId])
+}
+
+model Notification {
+  id Int @id @default(autoincrement())
+  kind String
+  createdAt DateTime @default(now())
+  readAt DateTime?
+  recipientId String
+  actorId String
+  opinionId Int
+  recipient User @relation("recipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  actor User @relation("actor", fields: [actorId], references: [id], onDelete: Cascade)
+  opinion Opinion @relation(fields: [opinionId], references: [id], onDelete: Cascade)
+  @@unique([recipientId, actorId, opinionId, kind])
+  @@index([recipientId, createdAt])
 }

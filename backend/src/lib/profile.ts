@@ -12,7 +12,7 @@ export async function getViewer(userId: string) {
     id: userId,
     name: profile.user.name,
     handle: profile.handle,
-    image: profile.avatar ?? profile.user.image,
+    image: profile.avatar,
     bio: profile.bio,
     details: profile.details,
     detailImage: profile.detailImage,

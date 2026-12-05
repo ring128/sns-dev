@@ -5,6 +5,7 @@ import { prisma } from './lib/prisma.js'
 import { fromNodeHeaders } from 'better-auth/node'
 import { auth, appOrigin, googleReady } from './lib/auth.js'
 import { getViewer, validImage } from './lib/profile.js'
+import { registerDiscussions } from './lib/discussions.js'
 
 export const app = Fastify({
   logger: {
@@ -87,8 +88,8 @@ app.patch<{ Body: ProfileInput }>(
           handle: { type: 'string', pattern: '^[a-zA-Z0-9_]{3,30}$' },
           bio: { type: 'string', maxLength: 160, pattern: '^[^\\r\\n]*$' },
           details: { type: 'string', maxLength: 5000 },
-          avatar: { anyOf: [{ type: 'string', maxLength: 950000 }, { type: 'null' }] },
-          detailImage: { anyOf: [{ type: 'string', maxLength: 950000 }, { type: 'null' }] },
+          avatar: { type: ['string', 'null'], maxLength: 950000 },
+          detailImage: { type: ['string', 'null'], maxLength: 950000 },
           theme: { type: 'string', enum: ['dark', 'light', 'custom'] },
           backgroundColor: { type: 'string', pattern: '^#[A-Fa-f0-9]{6}$', maxLength: 7 },
           fontSizeLevel: { type: 'integer', minimum: 1, maximum: 5 },
@@ -172,6 +173,8 @@ app.post<{ Body: { title: string } }>(
   }, // Save the topic and return it
 ) // Register the topic creation endpoint
 
+registerDiscussions(app)
+
 if (process.env.NODE_ENV === 'production') {
   app.register(fastifyStatic, {
     root: fileURLToPath(new URL('../../frontend/dist/', import.meta.url)),
@@ -179,10 +182,12 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 if (process.env.NODE_ENV !== 'test')
-  app.listen({
-    port: Number(process.env.PORT || 3000),
-    host: process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1',
-  }).catch((error) => {
-    app.log.error(error)
-    process.exit(1)
-  }) // Start the server; log the error and exit if startup fails
+  app
+    .listen({
+      port: Number(process.env.PORT || 3000),
+      host: process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1',
+    })
+    .catch((error) => {
+      app.log.error(error)
+      process.exit(1)
+    }) // Start the server; log the error and exit if startup fails
