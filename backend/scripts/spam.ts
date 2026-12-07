@@ -43,12 +43,16 @@ if (!cookie && process.stdin.isTTY) {
 }
 if (!cookie) throw new Error('Cookieが空です。対話入力またはSPAM_COOKIEで指定してください')
 cookie = cookie.replace(/^cookie:\s*/i, '')
+if (/[^\x20-\x7e]/.test(cookie) || cookie.split(';').some(part => !/^\s*[^\s=;]+=.*/.test(part))) {
+  throw new Error('Cookieに改行・制御文字・余分な文字が含まれています。Request HeadersのCookieの値だけをコピーしてください')
+}
 
 const run = randomUUID().slice(0, 8)
 const origin = process.env.SPAM_ORIGIN || endpoint.origin
 const statuses: Record<string, number> = {}
 const timings: number[] = []
 const failures: Record<string, number> = {}
+const failureReasons: Record<string, number> = {}
 let next = 0
 let stopping = false
 process.on('SIGINT', () => {
@@ -79,6 +83,12 @@ await Promise.all(
       } catch (error) {
         const name = error instanceof Error ? error.name : 'Error'
         failures[name] = (failures[name] ?? 0) + 1
+        const cause = error instanceof Error ? error.cause : undefined
+        const code = cause && typeof cause === 'object' && 'code' in cause ? String(cause.code) : ''
+        let reason = /^[A-Z][A-Z0-9_]{1,60}$/.test(code) ? code : 'UNKNOWN_FETCH_ERROR'
+        if (name === 'TimeoutError') reason = 'REQUEST_TIMEOUT'
+        if (cause instanceof Error && /redirect/i.test(cause.message)) reason = 'UNEXPECTED_REDIRECT'
+        failureReasons[reason] = (failureReasons[reason] ?? 0) + 1
       } finally {
         timings.push(performance.now() - start)
       }
@@ -98,6 +108,7 @@ console.log(
       stopped: stopping,
       statuses,
       failures,
+      failureReasons,
       elapsedMs: Number(elapsed.toFixed(1)),
       requestsPerSecond: Number(((timings.length * 1000) / elapsed).toFixed(1)),
       p50Ms: percentile(0.5),
