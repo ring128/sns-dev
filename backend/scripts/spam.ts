@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
+import { createInterface } from 'node:readline/promises'
+import { Writable } from 'node:stream'
 
 const endpoint = new URL(process.env.SPAM_URL || 'http://localhost:5173/api/topics')
-const cookie = process.env.SPAM_COOKIE
+let cookie = process.env.SPAM_COOKIE?.trim()
 const count = Number(process.env.SPAM_COUNT ?? 100)
 const concurrency = Number(process.env.SPAM_CONCURRENCY ?? 10)
 const timeoutMs = Number(process.env.SPAM_TIMEOUT_MS ?? 10000)
@@ -14,7 +16,6 @@ if (
 ) {
   throw new Error('SPAM_URL must end in /api/topics or /api/topics/<id>/opinions')
 }
-if (!cookie) throw new Error('SPAM_COOKIE must contain the Cookie header of a logged-in user')
 for (const [name, value] of Object.entries({
   SPAM_COUNT: count,
   SPAM_CONCURRENCY: concurrency,
@@ -24,6 +25,24 @@ for (const [name, value] of Object.entries({
     throw new Error(name + ' must be a positive integer')
 }
 if (text.length > (isOpinion ? 1900 : 100)) throw new Error('SPAM_TEXT is too long')
+
+if (!cookie && process.stdin.isTTY) {
+  const hiddenOutput = new Writable({ write(_chunk, _encoding, done) { done() } })
+  const input = createInterface({ input: process.stdin, output: hiddenOutput, terminal: true })
+  const abort = new AbortController()
+  const cancel = () => abort.abort()
+  input.once('SIGINT', cancel)
+  process.stdout.write('Cookieを貼り付けてEnter（入力は非表示）: ')
+  try {
+    cookie = (await input.question('', { signal: abort.signal })).trim()
+  } finally {
+    input.close()
+    hiddenOutput.end()
+    process.stdout.write('\n')
+  }
+}
+if (!cookie) throw new Error('Cookieが空です。対話入力またはSPAM_COOKIEで指定してください')
+cookie = cookie.replace(/^cookie:\s*/i, '')
 
 const run = randomUUID().slice(0, 8)
 const origin = process.env.SPAM_ORIGIN || endpoint.origin

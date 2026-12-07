@@ -6,13 +6,10 @@
 
 ブラウザでログイン後、開発者ツールのNetworkから投稿リクエストを選び、Request HeadersのCookieの値を取得する。Cookieはログイン情報として扱い、Gitや実行結果に保存しない。
 
-backendで次を実行する。Cookieは非表示の入力欄に貼り付ける。
+backendで次を実行し、Cookieの入力を求められたら値を貼り付けてEnterを押す。入力内容は表示されない。
 
 ```bash
-read -rs -p 'Cookie: ' SPAM_COOKIE
-export SPAM_COOKIE
 npm run spam
-unset SPAM_COOKIE
 ```
 
 初期値はローカルの議題投稿APIへ100件、同時送信10件。実行ごとの識別子が投稿本文に付く。投稿データはDBに保存される。
@@ -24,7 +21,7 @@ SPAM_COUNT=500 SPAM_CONCURRENCY=20 npm run spam
 | 環境変数 | 初期値・用途 |
 | --- | --- |
 | `SPAM_URL` | `http://localhost:5173/api/topics` |
-| `SPAM_COOKIE` | ログイン中のCookieヘッダー。必須 |
+| `SPAM_COOKIE` | ログイン中のCookieヘッダー。省略時は非表示で対話入力 |
 | `SPAM_COUNT` | `100`。送信件数 |
 | `SPAM_CONCURRENCY` | `10`。同時送信数 |
 | `SPAM_TIMEOUT_MS` | `10000`。1リクエストのタイムアウト |
