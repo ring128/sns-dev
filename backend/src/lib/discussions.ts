@@ -1,3 +1,12 @@
+import { Prisma } from '../generated/prisma/client.js'
+import {
+  pageQuery,
+  pageRows,
+  pageSize,
+  pageWhere,
+  readCursor,
+  type PageQuery,
+} from './pagination.js'
 import type { FastifyInstance } from 'fastify'
 import { publicTopic, topicSummaries } from './topics.js'
 import { prisma } from './prisma.js'
@@ -13,10 +22,10 @@ export function registerDiscussions(app: FastifyInstance) {
     return (await auth.api.getSession({ headers: fromNodeHeaders(headers) }))?.user
   }
 
-  app.get<{ Params: { id: number } }>(
+  app.get<{ Params: { id: number }; Querystring: PageQuery }>(
     '/api/topics/:id/opinions',
     {
-      schema: { params: idSchema },
+      schema: { params: idSchema, querystring: pageQuery },
     },
     async (request, reply) => {
       reply.header('Cache-Control', 'no-store')
@@ -24,7 +33,8 @@ export function registerDiscussions(app: FastifyInstance) {
       if (!topic) return reply.code(404).send({ error: '議題が見つかりません' })
       const user = await session(request.headers)
       const opinions = await prisma.opinion.findMany({
-        where: { topicId: topic.id },
+        where: { topicId: topic.id, ...pageWhere(readCursor(request.query.cursor), true) },
+        take: pageSize + 1,
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         include: {
           author: { select: authorSelect },
@@ -34,7 +44,7 @@ export function registerDiscussions(app: FastifyInstance) {
       })
       return {
         topic: (await topicSummaries([topic]))[0],
-        opinions: opinions.map(({ empathies, _count, createdAt, ...opinion }) => ({
+        opinions: pageRows(opinions, reply).map(({ empathies, _count, createdAt, ...opinion }) => ({
           ...opinion,
           createdMonth: createdAt.toISOString().slice(0, 7),
           empathyCount: _count.empathies,
@@ -138,55 +148,90 @@ export function registerDiscussions(app: FastifyInstance) {
     },
   )
 
-  app.get('/api/me/opinions', async (request, reply) => {
+  app.get<{ Querystring: PageQuery }>(
+    '/api/me/opinions',
+    { schema: { querystring: pageQuery } },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store')
+      const user = await session(request.headers)
+      if (!user) return reply.code(401).send({ error: 'ログインしてください' })
+      const opinions = await prisma.opinion.findMany({
+        where: { authorId: user.id, ...pageWhere(readCursor(request.query.cursor)) },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: pageSize + 1,
+        include: { topic: true },
+      })
+      return pageRows(opinions, reply).map(({ createdAt, topic, ...opinion }) => ({
+        ...opinion,
+        createdMonth: createdAt.toISOString().slice(0, 7),
+        topic: publicTopic(topic),
+      }))
+    },
+  )
+
+  app.get<{ Querystring: PageQuery }>(
+    '/api/trends',
+    { schema: { querystring: pageQuery } },
+    async (request, reply) => {
+      const cursor = readCursor(request.query.cursor)
+      if (cursor && (cursor.score === undefined || cursor.since === undefined)) {
+        return reply.code(400).send({ error: '読み込み位置が不正です' })
+      }
+      const since = cursor?.since ?? new Date(Date.now() - 7 * 86400000).toISOString()
+      const after = cursor
+        ? Prisma.sql`HAVING COUNT(o.id) < ${cursor.score} OR
+      (COUNT(o.id) = ${cursor.score} AND t.id < ${cursor.id})`
+        : Prisma.empty
+      const ranked = await prisma.$queryRaw<
+        { id: number; createdAt: Date; score: bigint }[]
+      >(Prisma.sql`
+      SELECT t.id, t."createdAt", COUNT(o.id) AS score FROM "Topic" t
+      JOIN "Opinion" o ON o."topicId" = t.id AND o."createdAt" >= ${new Date(since)}
+      GROUP BY t.id ${after} ORDER BY COUNT(o.id) DESC, t.id DESC LIMIT ${pageSize + 1}
+    `)
+      const page = pageRows(ranked, reply, (row) => ({ score: Number(row.score), since }))
+      const topics = await prisma.topic.findMany({
+        where: { id: { in: page.map((row) => row.id) } },
+      })
+      const byId = new Map(topics.map((topic) => [topic.id, topic]))
+      return topicSummaries(
+        page.flatMap((row) => {
+          const topic = byId.get(row.id)
+          return topic ? [topic] : []
+        }),
+      )
+    },
+  )
+
+  app.get('/api/notifications/unread-count', async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
     const user = await session(request.headers)
     if (!user) return reply.code(401).send({ error: 'ログインしてください' })
-    const opinions = await prisma.opinion.findMany({
-      where: { authorId: user.id },
-      orderBy: { createdAt: 'desc' },
-      include: { topic: true },
-    })
-    return opinions.map(({ createdAt, topic, ...opinion }) => ({
-      ...opinion,
-      createdMonth: createdAt.toISOString().slice(0, 7),
-      topic: publicTopic(topic),
-    }))
+    return {
+      count: await prisma.notification.count({ where: { recipientId: user.id, readAt: null } }),
+    }
   })
 
-  app.get('/api/trends', async () => {
-    const topics = await prisma.topic.findMany({
-      where: { opinions: { some: { createdAt: { gte: new Date(Date.now() - 7 * 86400000) } } } },
-      include: {
-        _count: {
-          select: {
-            opinions: {
-              where: { createdAt: { gte: new Date(Date.now() - 7 * 86400000) } },
-            },
-          },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-    })
-    return topicSummaries(topics.sort((a, b) => b._count.opinions - a._count.opinions).slice(0, 20))
-  })
-
-  app.get('/api/notifications', async (request, reply) => {
-    reply.header('Cache-Control', 'no-store')
-    const user = await session(request.headers)
-    if (!user) return reply.code(401).send({ error: 'ログインしてください' })
-    const notices = await prisma.notification.findMany({
-      where: { recipientId: user.id },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-      include: { actor: { select: { name: true } }, opinion: { include: { topic: true } } },
-    })
-    return notices.map(({ createdAt, opinion, ...notice }) => ({
-      ...notice,
-      createdMonth: createdAt.toISOString().slice(0, 7),
-      opinion: { ...opinion, createdAt: undefined, topic: publicTopic(opinion.topic) },
-    }))
-  })
+  app.get<{ Querystring: PageQuery }>(
+    '/api/notifications',
+    { schema: { querystring: pageQuery } },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store')
+      const user = await session(request.headers)
+      if (!user) return reply.code(401).send({ error: 'ログインしてください' })
+      const notices = await prisma.notification.findMany({
+        where: { recipientId: user.id, ...pageWhere(readCursor(request.query.cursor)) },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: pageSize + 1,
+        include: { actor: { select: { name: true } }, opinion: { include: { topic: true } } },
+      })
+      return pageRows(notices, reply).map(({ createdAt, opinion, ...notice }) => ({
+        ...notice,
+        createdMonth: createdAt.toISOString().slice(0, 7),
+        opinion: { ...opinion, createdAt: undefined, topic: publicTopic(opinion.topic) },
+      }))
+    },
+  )
 
   app.post('/api/notifications/read', async (request, reply) => {
     if (request.headers.origin !== appOrigin)

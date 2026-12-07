@@ -6,6 +6,14 @@ import { fromNodeHeaders } from 'better-auth/node'
 import { auth, appOrigin, googleReady } from './lib/auth.js'
 import { getViewer, validImage } from './lib/profile.js'
 import { normalizeTag, topicSummaries } from './lib/topics.js'
+import {
+  pageQuery,
+  pageRows,
+  pageSize,
+  pageWhere,
+  readCursor,
+  type PageQuery,
+} from './lib/pagination.js'
 import { registerDiscussions } from './lib/discussions.js'
 
 export const app = Fastify({
@@ -134,42 +142,60 @@ app.patch<{ Body: ProfileInput }>(
   },
 )
 
-app.get('/api/me/topics', async (request, reply) => {
-  const user = await currentUser(request.headers)
-  if (!user) return reply.code(401).send({ error: 'ログインしてください' })
-  return topicSummaries(
-    await prisma.topic.findMany({ where: { authorId: user.id }, orderBy: { createdAt: 'desc' } }),
-  )
-})
+app.get<{ Querystring: PageQuery }>(
+  '/api/me/topics',
+  { schema: { querystring: pageQuery } },
+  async (request, reply) => {
+    const user = await currentUser(request.headers)
+    if (!user) return reply.code(401).send({ error: 'ログインしてください' })
+    return topicSummaries(
+      pageRows(
+        await prisma.topic.findMany({
+          where: { authorId: user.id, ...pageWhere(readCursor(request.query.cursor)) },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: pageSize + 1,
+        }),
+        reply,
+      ),
+    )
+  },
+)
 
 app.get('/api/health', async () => {
   return { status: 'ok' }
 }) // health check endpoint
 
-app.get<{ Querystring: { q?: string; tag?: string } }>(
+app.get<{ Querystring: PageQuery & { q?: string; tag?: string } }>(
   '/api/topics',
   {
     schema: {
       querystring: {
         type: 'object',
         properties: {
+          ...pageQuery.properties,
           q: { type: 'string', maxLength: 200 },
           tag: { type: 'string', maxLength: 40 },
         },
       },
     },
   },
-  async (request) => {
+  async (request, reply) => {
+    const cursor = readCursor(request.query.cursor)
     const q = request.query.q?.trim()
     const tag = normalizeTag(request.query.tag ?? '')
     return topicSummaries(
-      await prisma.topic.findMany({
-        where: {
-          ...(q ? { title: { contains: q, mode: 'insensitive' as const } } : {}),
-          ...(tag ? { tags: { has: tag } } : {}),
-        },
-        orderBy: { createdAt: 'desc' },
-      }),
+      pageRows(
+        await prisma.topic.findMany({
+          where: {
+            ...pageWhere(cursor),
+            ...(q ? { title: { contains: q, mode: 'insensitive' as const } } : {}),
+            ...(tag ? { tags: { has: tag } } : {}),
+          },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: pageSize + 1,
+        }),
+        reply,
+      ),
     )
   },
 )

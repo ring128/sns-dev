@@ -8,6 +8,8 @@ import { Discussion } from './components/Discussion'
 import { Activity } from './components/Activity'
 import { TopicList } from './components/TopicList'
 import { useNavigation } from './lib/navigation'
+import { useInfiniteList } from './lib/infiniteList'
+import { LoadMore } from './components/LoadMore'
 import './App.css'
 
 type Page = 'home' | 'trend' | 'settings' | 'profile' | 'notifications'
@@ -33,16 +35,17 @@ function App() {
   function searchTag(tag: string) {
     navigateUrl('/home?' + new URLSearchParams({ tag }))
   }
-  const [trends, setTrends] = useState<Topic[]>([])
+  const trendFeed = useInfiniteList<Topic>('/api/trends')
+  const trends = trendFeed.items
   const [unread, setUnread] = useState(0)
   const [profileView, setProfileView] = useState<ProfileView>('overview')
   const [tab, setTab] = useState<'posts' | 'topics'>('posts')
   const [viewer, setViewer] = useState<Viewer | null>(null)
   const [sessionLoading, setSessionLoading] = useState(true)
   const [googleReady, setGoogleReady] = useState(false)
-  const [topics, setTopics] = useState<Topic[]>([])
-  const [ownTopics, setOwnTopics] = useState<Topic[]>([])
-  const [topicsLoading, setTopicsLoading] = useState(true)
+  const homeFeed = useInfiniteList<Topic>('/api/topics?' + new URLSearchParams({ q: search, tag }))
+  const topics = homeFeed.items
+  const topicsLoading = homeFeed.loading && topics.length === 0
   const [appearance, setAppearance] = useState(readAppearance)
   const currentAppearance = useRef(appearance)
   const pendingAppearance = useRef<Appearance | null>(null)
@@ -57,6 +60,10 @@ function App() {
   const [submitting, setSubmitting] = useState(false)
   const [authBusy, setAuthBusy] = useState(false)
   const viewerId = viewer?.id
+  const ownFeed = useInfiniteList<Topic>(
+    viewerId ? '/api/me/topics?user=' + encodeURIComponent(viewerId) : null,
+  )
+  const ownTopics = ownFeed.items
 
   useEffect(() => {
     const url = new URL(window.location.href)
@@ -110,60 +117,12 @@ function App() {
   }, [])
 
   useEffect(() => {
-    let active = true
-    api<Topic[]>('/api/topics?' + new URLSearchParams({ q: search, tag }))
-      .then((data) => {
-        if (active) setTopics(data)
-      })
-      .catch(() => {
-        if (active) setError('議題を読み込めませんでした')
-      })
-      .finally(() => {
-        if (active) setTopicsLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [search, tag, url.pathname])
-
-  useEffect(() => {
-    if (!viewerId) return
-    let active = true
-    api<Topic[]>('/api/me/topics')
-      .then((data) => {
-        if (active) setOwnTopics(data)
-      })
-      .catch(() => {
-        if (active) setError('自分の議題を読み込めませんでした')
-      })
-    return () => {
-      active = false
-    }
-  }, [viewerId, postId])
-
-  useEffect(() => {
-    let active = true
-    if (page === 'trend') {
-      api<Topic[]>('/api/trends')
-        .then((data) => {
-          if (active) setTrends(data)
-        })
-        .catch(() => {
-          if (active) setError('トレンドを読み込めませんでした')
-        })
-    }
-    return () => {
-      active = false
-    }
-  }, [page, postId])
-
-  useEffect(() => {
     if (!viewerId) return
     let active = true
     async function refresh() {
       try {
-        const items = await api<{ readAt: string | null }[]>('/api/notifications')
-        if (active) setUnread(items.filter((item) => !item.readAt).length)
+        const data = await api<{ count: number }>('/api/notifications/unread-count')
+        if (active) setUnread(data.count)
       } catch {
         /* The notification page displays request errors. */
       }
@@ -208,7 +167,6 @@ function App() {
       await api('/api/auth/sign-out', jsonRequest('POST', {}))
       setViewer(null)
       setUnread(0)
-      setOwnTopics([])
       navigateUrl('/home')
       setProfileView('overview')
     } catch {
@@ -237,9 +195,9 @@ function App() {
         (!search || topic.title.toLocaleLowerCase().includes(search.toLocaleLowerCase())) &&
         (!tag || topic.tags?.includes(tag.normalize('NFKC').replace(/^#/, '').toLocaleLowerCase()))
       ) {
-        setTopics((items) => [topic, ...items])
+        homeFeed.setItems((items) => [topic, ...items])
       }
-      setOwnTopics((items) => [topic, ...items])
+      ownFeed.setItems((items) => [topic, ...items])
       form.reset()
     } catch (error) {
       setError(error instanceof Error ? error.message : '投稿できませんでした')
@@ -376,8 +334,10 @@ function App() {
             onTag={searchTag}
           />
         )}
-        {!selectedTopic && page === 'notifications' && viewer && (
-          <Activity mode="notifications" onOpen={openTopic} onRead={() => setUnread(0)} />
+        {page === 'notifications' && viewer && (
+          <div hidden={!!selectedTopic}>
+            <Activity mode="notifications" onOpen={openTopic} onRead={() => setUnread(0)} />
+          </div>
         )}
         {knownRoute && !selectedTopic && page === 'home' && (
           <>
@@ -446,7 +406,13 @@ function App() {
               <span>新しい順</span>
             </div>
             {topicsLoading ? (
-              <p className="empty-state">議題を読み込み中…</p>
+              <LoadMore
+                loading={true}
+                hasMore={false}
+                error=""
+                onLoad={() => {}}
+                onRetry={() => {}}
+              />
             ) : topics.length ? (
               <TopicList topics={topics} onOpen={openTopic} onTag={searchTag} />
             ) : (
@@ -455,6 +421,13 @@ function App() {
                 <h2>{search || tag ? '一致する議題がありません。' : 'まだ議題がありません。'}</h2>
               </div>
             )}
+            <LoadMore
+              loading={homeFeed.loading && topics.length > 0}
+              hasMore={!!homeFeed.next}
+              error={homeFeed.error}
+              onLoad={homeFeed.loadMore}
+              onRetry={homeFeed.retry}
+            />
           </>
         )}
 
@@ -466,6 +439,13 @@ function App() {
             ) : (
               <p className="empty-state">まだトレンドの議題はありません。</p>
             )}
+            <LoadMore
+              loading={trendFeed.loading}
+              hasMore={!!trendFeed.next}
+              error={trendFeed.error}
+              onLoad={trendFeed.loadMore}
+              onRetry={trendFeed.retry}
+            />
           </section>
         )}
 
@@ -500,112 +480,138 @@ function App() {
           </div>
         )}
 
-        {!selectedTopic &&
-          page === 'profile' &&
-          (viewer ? (
-            <>
-              {profileView === 'edit' || profileView === 'edit-details' ? (
-                <ProfileEditor
-                  key={profileView}
-                  viewer={viewer}
-                  detail={profileView === 'edit-details'}
-                  onSave={(user) => {
-                    setViewer(user)
-                    setProfileView(profileView === 'edit-details' ? 'details' : 'overview')
-                  }}
-                  onClose={() =>
-                    setProfileView(profileView === 'edit-details' ? 'details' : 'overview')
-                  }
-                />
-              ) : (
-                <>
-                  <section className="profile-summary">
-                    <div className="profile-top">
-                      <Avatar image={viewer.image} large />
-                      <button className="secondary-button" onClick={() => setProfileView('edit')}>
-                        プロフィールを編集
+        {page === 'profile' && (
+          <div hidden={!!selectedTopic}>
+            {viewer ? (
+              <>
+                {profileView === 'edit' || profileView === 'edit-details' ? (
+                  <ProfileEditor
+                    key={profileView}
+                    viewer={viewer}
+                    detail={profileView === 'edit-details'}
+                    onSave={(user) => {
+                      setViewer(user)
+                      setProfileView(profileView === 'edit-details' ? 'details' : 'overview')
+                    }}
+                    onClose={() =>
+                      setProfileView(profileView === 'edit-details' ? 'details' : 'overview')
+                    }
+                  />
+                ) : (
+                  <>
+                    <section className="profile-summary">
+                      <div className="profile-top">
+                        <Avatar image={viewer.image} large />
+                        <button className="secondary-button" onClick={() => setProfileView('edit')}>
+                          プロフィールを編集
+                        </button>
+                      </div>
+                      <h2>{viewer.name}</h2>
+                      <p className="profile-handle">@{viewer.handle}</p>
+                      <p className="profile-bio">{viewer.bio || 'bioはまだ設定されていません。'}</p>
+                      <button
+                        className="text-button detail-link"
+                        onClick={() =>
+                          setProfileView(profileView === 'details' ? 'overview' : 'details')
+                        }
+                      >
+                        {profileView === 'details' ? 'プロフィールに戻る' : 'プロフィール詳細'}
                       </button>
-                    </div>
-                    <h2>{viewer.name}</h2>
-                    <p className="profile-handle">@{viewer.handle}</p>
-                    <p className="profile-bio">{viewer.bio || 'bioはまだ設定されていません。'}</p>
-                    <button
-                      className="text-button detail-link"
-                      onClick={() =>
-                        setProfileView(profileView === 'details' ? 'overview' : 'details')
-                      }
-                    >
-                      {profileView === 'details' ? 'プロフィールに戻る' : 'プロフィール詳細'}
-                    </button>
-                  </section>
-                  {profileView === 'details' ? (
-                    <section className="profile-details">
-                      <div className="section-heading">
-                        <h2>プロフィール詳細</h2>
-                        <button
-                          className="secondary-button"
-                          onClick={() => setProfileView('edit-details')}
-                        >
-                          編集する
-                        </button>
-                      </div>
-                      {viewer.detailImage && (
-                        <img
-                          className="detail-image"
-                          src={viewer.detailImage}
-                          alt={`${viewer.name}のプロフィール詳細`}
-                        />
-                      )}
-                      <p>{viewer.details || '好きなことや、関心のあることを書いてみましょう。'}</p>
                     </section>
-                  ) : (
-                    <>
-                      <div className="profile-tabs" role="tablist" aria-label="プロフィールの投稿">
-                        <button
-                          id="posts-tab"
-                          role="tab"
-                          aria-selected={tab === 'posts'}
-                          aria-controls="profile-feed"
-                          onClick={() => setTab('posts')}
-                        >
-                          投稿
-                        </button>
-                        <button
-                          id="topics-tab"
-                          role="tab"
-                          aria-selected={tab === 'topics'}
-                          aria-controls="profile-feed"
-                          onClick={() => setTab('topics')}
-                        >
-                          議題
-                        </button>
-                        <span className={`tab-indicator ${tab}`} />
-                      </div>
-                      <section id="profile-feed" role="tabpanel" aria-labelledby={`${tab}-tab`}>
-                        {tab === 'posts' ? (
-                          <Activity mode="posts" onOpen={openTopic} />
-                        ) : ownTopics.length ? (
-                          <TopicList topics={ownTopics} onOpen={openTopic} onTag={searchTag} />
-                        ) : (
-                          <div className="empty-state">
-                            <Icon name="message" />
-                            <h2>まだ議題がありません。</h2>
-                            <p>ホームから最初の問いを投稿してみましょう。</p>
-                          </div>
+                    {profileView === 'details' ? (
+                      <section className="profile-details">
+                        <div className="section-heading">
+                          <h2>プロフィール詳細</h2>
+                          <button
+                            className="secondary-button"
+                            onClick={() => setProfileView('edit-details')}
+                          >
+                            編集する
+                          </button>
+                        </div>
+                        {viewer.detailImage && (
+                          <img
+                            className="detail-image"
+                            src={viewer.detailImage}
+                            alt={`${viewer.name}のプロフィール詳細`}
+                          />
                         )}
+                        <p>
+                          {viewer.details || '好きなことや、関心のあることを書いてみましょう。'}
+                        </p>
                       </section>
-                    </>
-                  )}
-                </>
-              )}
-            </>
-          ) : (
-            <section className="empty-state">
-              <h2>あなたのプロフィール</h2>
-              <p>Googleアカウントでログインしてはじめましょう。</p>
-              {loginButton}
-            </section>
-          ))}
+                    ) : (
+                      <>
+                        <div
+                          className="profile-tabs"
+                          role="tablist"
+                          aria-label="プロフィールの投稿"
+                        >
+                          <button
+                            id="posts-tab"
+                            role="tab"
+                            aria-selected={tab === 'posts'}
+                            aria-controls="profile-feed"
+                            onClick={() => setTab('posts')}
+                          >
+                            投稿
+                          </button>
+                          <button
+                            id="topics-tab"
+                            role="tab"
+                            aria-selected={tab === 'topics'}
+                            aria-controls="profile-feed"
+                            onClick={() => setTab('topics')}
+                          >
+                            議題
+                          </button>
+                          <span className={`tab-indicator ${tab}`} />
+                        </div>
+                        <section id="profile-feed" role="tabpanel" aria-labelledby={`${tab}-tab`}>
+                          {tab === 'posts' ? (
+                            <Activity mode="posts" onOpen={openTopic} />
+                          ) : ownTopics.length ? (
+                            <>
+                              <TopicList topics={ownTopics} onOpen={openTopic} onTag={searchTag} />
+                              <LoadMore
+                                loading={ownFeed.loading}
+                                hasMore={!!ownFeed.next}
+                                error={ownFeed.error}
+                                onLoad={ownFeed.loadMore}
+                                onRetry={ownFeed.retry}
+                              />
+                            </>
+                          ) : (
+                            <div className="empty-state">
+                              <Icon name="message" />
+                              <LoadMore
+                                loading={ownFeed.loading}
+                                hasMore={false}
+                                error={ownFeed.error}
+                                onLoad={ownFeed.loadMore}
+                                onRetry={ownFeed.retry}
+                              />
+                              {!ownFeed.loading && !ownFeed.error && (
+                                <h2>まだ議題がありません。</h2>
+                              )}
+                              <p>ホームから最初の問いを投稿してみましょう。</p>
+                            </div>
+                          )}
+                        </section>
+                      </>
+                    )}
+                  </>
+                )}
+              </>
+            ) : (
+              <section className="empty-state">
+                <h2>あなたのプロフィール</h2>
+                <p>Googleアカウントでログインしてはじめましょう。</p>
+                {loginButton}
+              </section>
+            )}
+          </div>
+        )}
       </main>
     </div>
   )
