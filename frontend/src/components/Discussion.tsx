@@ -1,7 +1,9 @@
-import { useEffect, useState, type SubmitEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { api, jsonRequest, type Topic, type Viewer } from '../lib/api'
 import { Avatar } from './Icons'
 import { useTopicViews } from '../lib/topicViews'
+import { useInfiniteList } from '../lib/infiniteList'
+import { LoadMore } from './LoadMore'
 import { TopicTags } from './TopicList'
 
 type Opinion = {
@@ -25,47 +27,29 @@ export function Discussion({
   onTag: (tag: string) => void
 }) {
   const { ref, views } = useTopicViews<HTMLElement>(topic.id, topic.views)
-  const [detail, setDetail] = useState(topic)
-  const [opinions, setOpinions] = useState<Opinion[]>([])
-  const [loading, setLoading] = useState(true)
+  const feed = useInfiniteList<Opinion>('/api/topics/' + topic.id + '/opinions')
+  const [empathyDelta, setEmpathyDelta] = useState(0)
+  const detail = feed.topic ?? topic
+  const opinions = feed.items
+  const loading = feed.loading && opinions.length === 0
   const [error, setError] = useState('')
   const [body, setBody] = useState('')
+  const [submitted, setSubmitted] = useState(false)
   const [posting, setPosting] = useState(false)
   const [busy, setBusy] = useState<number | null>(null)
-
-  useEffect(() => {
-    let active = true
-    api<{ topic: Topic; opinions: Opinion[] }>('/api/topics/' + topic.id + '/opinions')
-      .then((data) => {
-        if (active) {
-          setOpinions(data.opinions)
-          setDetail(data.topic)
-        }
-      })
-      .catch((error) => {
-        if (active) setError(error.message)
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [topic.id, viewer?.id])
 
   async function post(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!body.trim()) return
     setPosting(true)
+    setSubmitted(false)
     setError('')
     try {
       await api('/api/topics/' + topic.id + '/opinions', jsonRequest('POST', { body }))
+      setSubmitted(true)
       setBody('')
-      const data = await api<{ topic: Topic; opinions: Opinion[] }>(
-        '/api/topics/' + topic.id + '/opinions',
-      )
-      setOpinions(data.opinions)
-      setDetail(data.topic)
+      setEmpathyDelta(0)
+      await feed.refresh()
     } catch (error) {
       setError(error instanceof Error ? error.message : '投稿できませんでした')
     } finally {
@@ -81,11 +65,8 @@ export function Discussion({
         '/api/opinions/' + opinion.id + '/empathy',
         jsonRequest('PUT', { active: !opinion.empathized }),
       )
-      setDetail((item) => ({
-        ...item,
-        empathyCount: (item.empathyCount ?? 0) + (saved.empathized ? 1 : -1),
-      }))
-      setOpinions((items) =>
+      setEmpathyDelta((value) => value + (saved.empathized ? 1 : -1))
+      feed.setItems((items) =>
         items.map((item) => (item.id === opinion.id ? { ...item, ...saved } : item)),
       )
     } catch (error) {
@@ -106,7 +87,7 @@ export function Discussion({
       <div className="topic-meta">
         <span>意見 {detail.opinionCount ?? 0}件</span>
         <span>閲覧 {Math.max(views, detail.views ?? 0)}回</span>
-        <span>総共感 {detail.empathyCount ?? 0}件</span>
+        <span>総共感 {(detail.empathyCount ?? 0) + empathyDelta}件</span>
       </div>
       <h3>意見</h3>
       {error && (
@@ -140,7 +121,15 @@ export function Discussion({
           ))}
         </ul>
       )}
+      <LoadMore
+        loading={feed.loading}
+        hasMore={!!feed.next}
+        error={feed.error}
+        onLoad={feed.loadMore}
+        onRetry={feed.retry}
+      />
       <form className="opinion-form" onSubmit={post}>
+        {submitted && <p role="status">意見を投稿しました。</p>}
         <label htmlFor="opinion-body">あなたの意見</label>
         <textarea
           id="opinion-body"

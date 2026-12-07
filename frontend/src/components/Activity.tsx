@@ -1,5 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api, jsonRequest, type Topic } from '../lib/api'
+
+import { useInfiniteList } from '../lib/infiniteList'
+import { LoadMore } from './LoadMore'
 
 type Post = { id: number; body: string; topic: Topic }
 type Notice = {
@@ -19,36 +22,17 @@ export function Activity({
   onOpen: (topic: Topic) => void
   onRead?: () => void
 }) {
-  const [posts, setPosts] = useState<Post[]>([])
-  const [notices, setNotices] = useState<Notice[]>([])
+  const feed = useInfiniteList<Post | Notice>(
+    mode === 'posts' ? '/api/me/opinions' : '/api/notifications',
+  )
+  const posts = feed.items as Post[]
+  const notices = feed.items as Notice[]
+  const loading = feed.loading && feed.items.length === 0
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  useEffect(() => {
-    let active = true
-    const request =
-      mode === 'posts'
-        ? api<Post[]>('/api/me/opinions').then((data) => {
-            if (active) setPosts(data)
-          })
-        : api<Notice[]>('/api/notifications').then((data) => {
-            if (active) setNotices(data)
-          })
-    request
-      .catch((error) => {
-        if (active) setError(error.message)
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [mode])
-
   async function markRead() {
     try {
       await api('/api/notifications/read', jsonRequest('POST', {}))
-      setNotices((items) => items.map((item) => ({ ...item, readAt: new Date().toISOString() })))
+      feed.setItems((items) => items.map((item) => ({ ...item, readAt: new Date().toISOString() })))
       onRead?.()
     } catch {
       setError('既読にできませんでした')
@@ -105,6 +89,13 @@ export function Activity({
           )}
         </>
       )}
+      <LoadMore
+        loading={feed.loading}
+        hasMore={!!feed.next}
+        error={feed.error}
+        onLoad={feed.loadMore}
+        onRetry={feed.retry}
+      />
     </section>
   )
 }
