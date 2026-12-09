@@ -10,6 +10,7 @@ import { TopicList } from './components/TopicList'
 import { useNavigation } from './lib/navigation'
 import { useInfiniteList } from './lib/infiniteList'
 import { LoadMore } from './components/LoadMore'
+import { profileCacheKey, readProfileCache, writeProfileCache } from './lib/profileCache'
 import './App.css'
 
 type Page = 'home' | 'trend' | 'settings' | 'profile' | 'notifications'
@@ -40,6 +41,7 @@ function App() {
   const [unread, setUnread] = useState(0)
   const [profileView, setProfileView] = useState<ProfileView>('overview')
   const [tab, setTab] = useState<'posts' | 'topics'>('posts')
+  const [cachedProfile, setCachedProfile] = useState(readProfileCache)
   const [viewer, setViewer] = useState<Viewer | null>(null)
   const [sessionLoading, setSessionLoading] = useState(true)
   const [googleReady, setGoogleReady] = useState(false)
@@ -59,6 +61,7 @@ function App() {
   })
   const [submitting, setSubmitting] = useState(false)
   const [authBusy, setAuthBusy] = useState(false)
+  const sidebarProfile = viewer ?? cachedProfile
   const viewerId = viewer?.id
   const ownFeed = useInfiniteList<Topic>(
     viewerId ? '/api/me/topics?user=' + encodeURIComponent(viewerId) : null,
@@ -90,29 +93,47 @@ function App() {
 
   useEffect(() => {
     let active = true
+    let verification = 0
     async function load() {
+      const version = ++verification
       try {
-        const status = await api<{ googleReady: boolean }>('/api/auth-status')
-        if (active) setGoogleReady(status.googleReady)
-        const response = await fetch('/api/me')
+        const response = await fetch('/api/me', { cache: 'no-store' })
+        if (!active || version !== verification) return
         if (response.ok) {
           const user = (await response.json()) as Viewer
-          if (active) {
-            setViewer(user)
-            const { theme, backgroundColor, fontSizeLevel } = user
-            currentAppearance.current = { theme, backgroundColor, fontSizeLevel }
-            setAppearance(currentAppearance.current)
-          }
-        } else if (response.status !== 401) throw new Error('アカウントを読み込めませんでした')
+          if (!active || version !== verification) return
+          setViewer(user)
+          setCachedProfile(user)
+          writeProfileCache(user)
+          const { theme, backgroundColor, fontSizeLevel } = user
+          currentAppearance.current = { theme, backgroundColor, fontSizeLevel }
+          setAppearance(currentAppearance.current)
+        } else if (response.status === 401) {
+          setViewer(null)
+          setCachedProfile(null)
+          writeProfileCache(null)
+        } else throw new Error('アカウントを読み込めませんでした')
       } catch {
-        if (active) setError('サーバーに接続できませんでした')
+        if (active && version === verification) setError('サーバーに接続できませんでした')
       } finally {
-        if (active) setSessionLoading(false)
+        if (active && version === verification) setSessionLoading(false)
       }
     }
+    const synchronize = (event: StorageEvent) => {
+      if (event.key !== profileCacheKey && event.key !== null) return
+      setCachedProfile(readProfileCache())
+      setViewer(null)
+      setSessionLoading(true)
+      void load()
+    }
+    window.addEventListener('storage', synchronize)
     void load()
+    void api<{ googleReady: boolean }>('/api/auth-status')
+      .then(status => { if (active) setGoogleReady(status.googleReady) })
+      .catch(() => { if (active) setGoogleReady(false) })
     return () => {
       active = false
+      window.removeEventListener('storage', synchronize)
     }
   }, [])
 
@@ -166,6 +187,8 @@ function App() {
     try {
       await api('/api/auth/sign-out', jsonRequest('POST', {}))
       setViewer(null)
+      setCachedProfile(null)
+      writeProfileCache(null)
       setUnread(0)
       navigateUrl('/home')
       setProfileView('overview')
@@ -278,16 +301,16 @@ function App() {
           )}
         </nav>
         <div className="sidebar-account">
-          {viewer ? (
+          {sidebarProfile ? (
             <button
               className={`account-button ${page === 'profile' ? 'selected' : ''}`}
               onClick={() => navigate('profile')}
               aria-label="自分のプロフィールを開く"
             >
-              <Avatar image={viewer.image} />
+              <Avatar image={sidebarProfile.image} />
               <span className="account-text">
-                <strong>{viewer.name}</strong>
-                <span>@{viewer.handle}</span>
+                <strong>{sidebarProfile.name}</strong>
+                <span>@{sidebarProfile.handle}</span>
               </span>
               <span className="account-more">•••</span>
             </button>
@@ -491,6 +514,8 @@ function App() {
                     detail={profileView === 'edit-details'}
                     onSave={(user) => {
                       setViewer(user)
+                      setCachedProfile(user)
+                      writeProfileCache(user)
                       setProfileView(profileView === 'edit-details' ? 'details' : 'overview')
                     }}
                     onClose={() =>
