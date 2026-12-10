@@ -11,6 +11,7 @@ import { useNavigation } from './lib/navigation'
 import { useInfiniteList } from './lib/infiniteList'
 import { LoadMore } from './components/LoadMore'
 import { profileCacheKey, readProfileCache, writeProfileCache } from './lib/profileCache'
+import { AccountMenu } from './components/AccountMenu'
 import './App.css'
 
 type Page = 'home' | 'trend' | 'settings' | 'profile' | 'notifications'
@@ -174,6 +175,7 @@ function App() {
   }
 
   async function login() {
+    pendingAppearance.current = null
     setAuthBusy(true)
     setError('')
     try {
@@ -195,17 +197,32 @@ function App() {
 
   async function logout() {
     setAuthBusy(true)
+    pendingAppearance.current = null
+    setError('')
     try {
-      await api('/api/auth/sign-out', jsonRequest('POST', {}))
-      setViewer(null)
-      setCachedProfile(null)
-      writeProfileCache(null)
-      setUnread(0)
-      navigateUrl('/home')
-      setProfileView('overview')
-    } catch {
-      setError('ログアウトできませんでした')
-    } finally {
+      const result = await api<{ viewer: Viewer | null }>(
+        '/api/accounts/logout',
+        jsonRequest('POST', {}),
+      )
+      writeProfileCache(result.viewer)
+      window.location.assign('/home')
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'ログアウトできませんでした')
+      setAuthBusy(false)
+    }
+  }
+
+  async function selectAccount(id: string) {
+    setAuthBusy(true)
+    pendingAppearance.current = null
+    setError('')
+    try {
+      const user = await api<Viewer>('/api/accounts/switch', jsonRequest('POST', { userId: id }))
+      writeProfileCache(user)
+      // Recreate private lists and discard in-flight responses from the previous account.
+      window.location.assign('/home')
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'アカウントを切り替えられませんでした')
       setAuthBusy(false)
     }
   }
@@ -287,7 +304,26 @@ function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <nav aria-label="メインメニュー">
-          {(['home', 'trend', 'settings'] as const).map((item) => (
+          <div className={`home-navigation${page === 'home' || page === 'profile' ? ' active' : ''}`}>
+            <button
+              className="home-profile-button nav-icon home"
+              aria-label="自分のプロフィールを開く"
+              aria-current={page === 'profile' ? 'page' : undefined}
+              onClick={() => navigate('profile')}
+              disabled={authBusy}
+            >
+              <Icon name="home" />
+            </button>
+            <button
+              className="home-feed-button"
+              aria-current={page === 'home' ? 'page' : undefined}
+              onClick={() => navigate('home')}
+              disabled={authBusy}
+            >
+              ホーム
+            </button>
+          </div>
+          {(['trend', 'settings'] as const).map((item) => (
             <button
               key={item}
               onClick={() => navigate(item)}
@@ -311,30 +347,19 @@ function App() {
             </button>
           )}
         </nav>
-        <div className="sidebar-account">
-          {sidebarProfile ? (
-            <button
-              className={`account-button ${page === 'profile' ? 'selected' : ''}`}
-              onClick={() => navigate('profile')}
-              aria-label="自分のプロフィールを開く"
-            >
-              <Avatar image={sidebarProfile.image} />
-              <span className="account-text">
-                <strong>{sidebarProfile.name}</strong>
-                <span>@{sidebarProfile.handle}</span>
-              </span>
-              <span className="account-more">•••</span>
-            </button>
-          ) : (
-            <div className="sidebar-login">
-              <p>{sessionLoading ? '読み込み中…' : 'あなたの視点を、ここから。'}</p>
-              {loginButton}
-            </div>
-          )}
-        </div>
+        <AccountMenu
+          profile={sidebarProfile}
+          viewerId={viewerId}
+          busy={authBusy}
+          sessionLoading={sessionLoading}
+          googleReady={googleReady}
+          onAdd={login}
+          onSelect={selectAccount}
+          onLogout={logout}
+        />
       </aside>
 
-      <main className="main-content">
+      <main className="main-content" inert={authBusy}>
         <header className="page-header">
           <h1>{titles[page]}</h1>
           <span className="header-caption">

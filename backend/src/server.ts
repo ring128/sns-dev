@@ -16,6 +16,7 @@ import {
 } from './lib/pagination.js'
 import { registerDiscussions } from './lib/discussions.js'
 import { registerDeletions } from './lib/deletions.js'
+import { registerAccounts } from './lib/accounts.js'
 
 export const app = Fastify({
   logger: {
@@ -263,6 +264,7 @@ app.post<{ Body: { title: string; tags?: string[] } }>(
 
 registerDiscussions(app)
 registerDeletions(app)
+registerAccounts(app)
 
 if (process.env.NODE_ENV === 'production') {
   app.get('/', async (request, reply) =>

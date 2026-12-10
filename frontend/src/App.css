@@ -17,6 +17,40 @@
   display: grid;
   gap: 10px;
 }
+.home-navigation {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  border-radius: 12px;
+  font-size: 1.1875rem;
+  font-weight: 550;
+  overflow: hidden;
+}
+.home-navigation.active {
+  background: var(--panel);
+}
+.home-navigation.active::before {
+  content: '';
+  position: absolute;
+  inset: 20% auto 20% 0;
+  width: 3px;
+  background: var(--accent);
+}
+.home-profile-button {
+  padding: 17px 10px 17px 22px;
+  align-items: center;
+}
+.home-feed-button {
+  flex: 1;
+  padding: 17px 22px 17px 10px;
+  text-align: left;
+}
+.home-navigation button:hover {
+  background: var(--hover);
+}
+.home-navigation [aria-current='page'] {
+  font-weight: 700;
+}
 .nav-item {
   display: flex;
   gap: 20px;
@@ -76,7 +110,77 @@
   color: var(--muted);
 }
 .sidebar-account {
+  position: relative;
   margin-top: auto;
+}
+.account-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 10px);
+  z-index: 10;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.account-menu h2 {
+  padding: 8px;
+  font-size: 0.9375rem;
+}
+.account-menu > p {
+  padding: 12px 8px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.account-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.account-choice {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 8px;
+  text-align: left;
+  border-radius: 4px;
+}
+.account-choice:hover:not(:disabled),
+.account-menu-actions button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.account-choice[aria-pressed='true'] {
+  background: var(--panel);
+  opacity: 1;
+}
+.account-current {
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: 0.6875rem;
+  color: var(--accent);
+}
+.account-menu-actions {
+  border-top: 1px solid var(--border);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.account-menu-actions button {
+  display: block;
+  width: 100%;
+  padding: 12px 8px;
+  text-align: left;
+  font-size: 0.875rem;
+}
+.account-menu-actions small {
+  display: block;
+  padding: 0 8px 8px;
+  color: var(--muted);
+  font-size: 0.75rem;
 }
 .account-button {
   display: flex;
@@ -767,12 +871,28 @@
     gap: 5px;
     font-size: 0.875rem;
   }
+  .home-navigation {
+    font-size: 0.875rem;
+  }
+  .home-profile-button,
+  .home-feed-button {
+    padding: 8px;
+  }
   .nav-icon svg {
     width: 18px;
     height: 18px;
   }
   .sidebar-account {
     margin-top: 0;
+  }
+  .account-menu {
+    left: auto;
+    right: 0;
+    bottom: auto;
+    top: calc(100% + 10px);
+  }
+  .account-menu .account-text {
+    display: grid;
   }
   .sidebar-login,
   .account-button {
