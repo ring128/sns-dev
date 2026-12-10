@@ -6,6 +6,7 @@
   "scripts": {
     "start": "prisma migrate deploy --config prisma7.config.ts && node --import tsx src/server.ts",
     "test": "node --import tsx --test --test-concurrency=1 test/*.test.ts",
+    "test:load": "node --import tsx scripts/mixed-load.ts",
     "spam": "node --import tsx scripts/spam.ts",
     "dev": "tsx watch src/server.ts"
   },
