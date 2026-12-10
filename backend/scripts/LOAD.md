@@ -74,3 +74,19 @@ LOAD_URL=http://localhost:5173 LOAD_COOKIES_FILE=.load-sessions.json LOAD_REPORT
 | `LOAD_ERROR_RATE` | 許容エラー率。`0.01` |
 
 測定対象はHTTPの応答とデータの整合性。画面描画の所要時間、ブラウザ内キャッシュの復元、サーバーのCPU・メモリ・DB接続数は別途観測する。公開環境の処理能力を判断する際は、その環境での実測結果を使用する。
+
+## 試験データの削除
+
+`test:load:cleanup` はレポートの `run` と一致するタグ・タイトルの議題を全ページから取得し、投稿者のセッションがすべて揃っていることを確認する。標準では対象IDと件数の表示のみ。`LOAD_CLEANUP_APPLY=1` を指定すると、各投稿者のセッションで削除APIを呼び出す。削除後に対象の議題が残っていないことを照合する。
+
+```bash
+# 対象の確認。RUN_IDはレポートのrun値
+LOAD_URL=http://localhost:5173 LOAD_RUN=RUN_ID LOAD_COOKIES_FILE=.load-sessions.json npm run test:load:cleanup
+
+# 確認した実行IDの投稿を削除
+LOAD_URL=http://localhost:5173 LOAD_RUN=RUN_ID LOAD_COOKIES_FILE=.load-sessions.json LOAD_CLEANUP_APPLY=1 npm run test:load:cleanup
+```
+
+Cookieファイルの省略時は非表示の対話入力を使用する。議題の削除により、その議題に紐づく意見・共感・通知も削除される。試験停止後に実行する。途中で失敗した場合は削除済み件数を出力し、同じ実行IDで再実行できる。
+
+対象は総合負荷試験で作成した議題と関連データ。プロフィールの更新時刻や既存通知の既読状態を復元するDB全体のロールバックは含まない。試験には専用アカウントを使用する。

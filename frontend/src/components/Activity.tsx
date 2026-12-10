@@ -3,6 +3,7 @@ import { api, jsonRequest, type Topic } from '../lib/api'
 
 import { useInfiniteList } from '../lib/infiniteList'
 import { LoadMore } from './LoadMore'
+import { PostMenu } from './PostMenu'
 
 type Post = { id: number; body: string; topic: Topic }
 type Notice = {
@@ -17,10 +18,12 @@ export function Activity({
   mode,
   onOpen,
   onRead,
+  onOpinionDeleted,
 }: {
   mode: 'posts' | 'notifications'
   onOpen: (topic: Topic) => void
   onRead?: () => void
+  onOpinionDeleted: () => Promise<void>
 }) {
   const feed = useInfiniteList<Post | Notice>(
     mode === 'posts' ? '/api/me/opinions' : '/api/notifications',
@@ -51,10 +54,21 @@ export function Activity({
       ) : mode === 'posts' ? (
         posts.length ? (
           posts.map((post) => (
-            <button key={post.id} className="activity-item" onClick={() => onOpen(post.topic)}>
-              <small>{post.topic.title}</small>
-              <p>{post.body}</p>
-            </button>
+            <article key={post.id} className="activity-post">
+              <PostMenu
+                kind="意見"
+                id={post.id}
+                canDelete={true}
+                onDeleted={async () => {
+                  feed.setItems((items) => items.filter((item) => item.id !== post.id))
+                  await onOpinionDeleted()
+                }}
+              />
+              <button className="activity-item" onClick={() => onOpen(post.topic)}>
+                <small>{post.topic.title}</small>
+                <p>{post.body}</p>
+              </button>
+            </article>
           ))
         ) : (
           <p>まだ投稿した意見がありません。</p>

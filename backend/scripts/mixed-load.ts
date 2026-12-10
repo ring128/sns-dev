@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { readFile, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { createInterface } from 'node:readline/promises'
-import { Writable } from 'node:stream'
+import { readLoadCookies } from './load-sessions.js'
 
 type Row = { id: number; [key: string]: any }
 type Actor = { id: string; cookie: string }
@@ -205,35 +204,6 @@ async function createOpinion(actor: Actor, topic: Row) {
   return data as Row
 }
 
-async function cookieInput(index: number) {
-  if (!process.stdin.isTTY)
-    throw new Error(
-      'LOAD_COOKIES_FILE is required for non-interactive execution',
-    )
-  const output = new Writable({
-    write(_chunk, _encoding, done) {
-      done()
-    },
-  })
-  const input = createInterface({
-    input: process.stdin,
-    output,
-    terminal: true,
-  })
-  input.once('SIGINT', () => {
-    stopped = true
-    controller.abort()
-  })
-  process.stdout.write('Account ' + (index + 1) + ' Cookie (hidden): ')
-  try {
-    return await input.question('', { signal: controller.signal })
-  } finally {
-    input.close()
-    output.end()
-    process.stdout.write('\n')
-  }
-}
-
 const stages = [
   { name: 'smoke', seconds: smokeSeconds, rate },
   { name: 'normal', seconds: stageSeconds, rate },
@@ -403,22 +373,7 @@ async function stage(
 
 let complete = false
 try {
-  const rawCookies: string[] = process.env.LOAD_COOKIES_FILE
-    ? JSON.parse(await readFile(process.env.LOAD_COOKIES_FILE, 'utf8'))
-    : await (async () => {
-        const values: string[] = []
-        for (let i = 0; i < integer('LOAD_ACCOUNTS', 10, 100); i++)
-          values.push(await cookieInput(i))
-        return values
-      })()
-  if (!Array.isArray(rawCookies) || rawCookies.length < 2)
-    throw new Error('At least two distinct sessions are required')
-  for (const raw of rawCookies) {
-    if (typeof raw !== 'string')
-      throw new Error('Cookie entries must be strings')
-    const cookie = raw.trim().replace(/^cookie:\s*/i, '')
-    if (!cookie || /[^\x20-\x7e]/.test(cookie))
-      throw new Error('Invalid cookie characters')
+  for (const cookie of await readLoadCookies(controller.signal)) {
     const actor = { id: '', cookie }
     const { data } = await request('session-check', '/api/me', actor)
     check(

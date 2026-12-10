@@ -68,6 +68,17 @@ function App() {
   )
   const ownTopics = ownFeed.items
 
+  function topicDeleted(topic: Topic) {
+    homeFeed.setItems((items) => items.filter((item) => item.id !== topic.id))
+    trendFeed.setItems((items) => items.filter((item) => item.id !== topic.id))
+    ownFeed.setItems((items) => items.filter((item) => item.id !== topic.id))
+    if (postId === topic.id) navigateUrl('/home')
+  }
+
+  async function opinionDeleted() {
+    await Promise.all([homeFeed.refresh(), trendFeed.refresh(), ownFeed.refresh()])
+  }
+
   useEffect(() => {
     const url = new URL(window.location.href)
     if (!url.searchParams.has('authError')) return
@@ -355,11 +366,18 @@ function App() {
             viewer={viewer}
             onBack={back}
             onTag={searchTag}
+            onTopicDeleted={topicDeleted}
+            onOpinionDeleted={opinionDeleted}
           />
         )}
         {page === 'notifications' && viewer && (
           <div hidden={!!selectedTopic}>
-            <Activity mode="notifications" onOpen={openTopic} onRead={() => setUnread(0)} />
+            <Activity
+              mode="notifications"
+              onOpen={openTopic}
+              onRead={() => setUnread(0)}
+              onOpinionDeleted={opinionDeleted}
+            />
           </div>
         )}
         {knownRoute && !selectedTopic && page === 'home' && (
@@ -437,7 +455,13 @@ function App() {
                 onRetry={() => {}}
               />
             ) : topics.length ? (
-              <TopicList topics={topics} onOpen={openTopic} onTag={searchTag} />
+              <TopicList
+                topics={topics}
+                onOpen={openTopic}
+                onTag={searchTag}
+                viewerId={viewerId}
+                onDeleted={topicDeleted}
+              />
             ) : (
               <div className="empty-state">
                 <Icon name="message" />
@@ -458,7 +482,13 @@ function App() {
           <section>
             <p className="feed-heading">過去7日間に意見が多く投稿された議題</p>
             {trends.length ? (
-              <TopicList topics={trends} onOpen={openTopic} onTag={searchTag} />
+              <TopicList
+                topics={trends}
+                onOpen={openTopic}
+                onTag={searchTag}
+                viewerId={viewerId}
+                onDeleted={topicDeleted}
+              />
             ) : (
               <p className="empty-state">まだトレンドの議題はありません。</p>
             )}
@@ -594,10 +624,20 @@ function App() {
                         </div>
                         <section id="profile-feed" role="tabpanel" aria-labelledby={`${tab}-tab`}>
                           {tab === 'posts' ? (
-                            <Activity mode="posts" onOpen={openTopic} />
+                            <Activity
+                              mode="posts"
+                              onOpen={openTopic}
+                              onOpinionDeleted={opinionDeleted}
+                            />
                           ) : ownTopics.length ? (
                             <>
-                              <TopicList topics={ownTopics} onOpen={openTopic} onTag={searchTag} />
+                              <TopicList
+                                topics={ownTopics}
+                                onOpen={openTopic}
+                                onTag={searchTag}
+                                viewerId={viewerId}
+                                onDeleted={topicDeleted}
+                              />
                               <LoadMore
                                 loading={ownFeed.loading}
                                 hasMore={!!ownFeed.next}
