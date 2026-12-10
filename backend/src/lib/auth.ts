@@ -1,5 +1,8 @@
 import { betterAuth } from 'better-auth'
 import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { createAuthMiddleware, getSessionFromCtx } from 'better-auth/api'
+import { setSessionCookie } from 'better-auth/cookies'
+import { multiSession } from 'better-auth/plugins'
 import { prisma } from './prisma.js'
 
 export const appOrigin = new URL(
@@ -15,6 +18,15 @@ export const auth = betterAuth({
   baseURL: appOrigin,
   trustedOrigins: [appOrigin],
   onAPIError: { errorURL: `${appOrigin}/?authError=1` },
+  plugins: [multiSession({ maximumSessions: 10 })],
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      // Preserve sessions created before multi-session support when adding an account.
+      if (ctx.path !== '/sign-in/social') return
+      const session = await getSessionFromCtx(ctx)
+      if (session) await setSessionCookie(ctx, session)
+    }),
+  },
   socialProviders: googleReady
     ? {
         google: {
