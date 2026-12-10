@@ -15,6 +15,7 @@ import {
   type PageQuery,
 } from './lib/pagination.js'
 import { registerDiscussions } from './lib/discussions.js'
+import { registerDeletions } from './lib/deletions.js'
 
 export const app = Fastify({
   logger: {
@@ -261,6 +262,7 @@ app.post<{ Body: { title: string; tags?: string[] } }>(
 ) // Register the topic creation endpoint
 
 registerDiscussions(app)
+registerDeletions(app)
 
 if (process.env.NODE_ENV === 'production') {
   app.get('/', async (request, reply) =>

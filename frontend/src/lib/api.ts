@@ -11,6 +11,7 @@ export type Viewer = Appearance & {
 }
 export type Topic = {
   id: number
+  authorId?: string | null
   title: string
   createdMonth?: string
   tags?: string[]

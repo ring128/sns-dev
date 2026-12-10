@@ -1,5 +1,6 @@
 import { type Topic } from '../lib/api'
 import { useTopicViews } from '../lib/topicViews'
+import { PostMenu } from './PostMenu'
 
 export function TopicTags({ tags, onTag }: { tags: string[]; onTag: (tag: string) => void }) {
   return (
@@ -17,14 +18,24 @@ function TopicCard({
   topic,
   onOpen,
   onTag,
+  viewerId,
+  onDeleted,
 }: {
   topic: Topic
   onOpen: (topic: Topic) => void
   onTag: (tag: string) => void
+  viewerId: string | undefined
+  onDeleted: (topic: Topic) => void
 }) {
   const { ref, views } = useTopicViews<HTMLLIElement>(topic.id, topic.views)
   return (
     <li ref={ref} className="topic-card">
+      <PostMenu
+        kind="議題"
+        id={topic.id}
+        canDelete={!!viewerId && topic.authorId === viewerId}
+        onDeleted={() => onDeleted(topic)}
+      />
       <h2>
         <a
           className="topic-link"
@@ -53,15 +64,26 @@ export function TopicList({
   topics,
   onOpen,
   onTag,
+  viewerId,
+  onDeleted,
 }: {
   topics: Topic[]
   onOpen: (topic: Topic) => void
   onTag: (tag: string) => void
+  viewerId: string | undefined
+  onDeleted: (topic: Topic) => void
 }) {
   return (
     <ul className="topic-list">
       {topics.map((topic) => (
-        <TopicCard key={topic.id} topic={topic} onOpen={onOpen} onTag={onTag} />
+        <TopicCard
+          key={topic.id}
+          topic={topic}
+          onOpen={onOpen}
+          onTag={onTag}
+          viewerId={viewerId}
+          onDeleted={onDeleted}
+        />
       ))}
     </ul>
   )

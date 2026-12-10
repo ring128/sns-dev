@@ -5,9 +5,11 @@ import { useTopicViews } from '../lib/topicViews'
 import { useInfiniteList } from '../lib/infiniteList'
 import { LoadMore } from './LoadMore'
 import { TopicTags } from './TopicList'
+import { PostMenu } from './PostMenu'
 
 type Opinion = {
   id: number
+  authorId: string
   body: string
   createdMonth: string
   empathyCount: number
@@ -20,11 +22,15 @@ export function Discussion({
   viewer,
   onBack,
   onTag,
+  onTopicDeleted,
+  onOpinionDeleted,
 }: {
   topic: Topic
   viewer: Viewer | null
   onBack: () => void
   onTag: (tag: string) => void
+  onTopicDeleted: (topic: Topic) => void
+  onOpinionDeleted: () => Promise<void>
 }) {
   const { ref, views } = useTopicViews<HTMLElement>(topic.id, topic.views)
   const feed = useInfiniteList<Opinion>('/api/topics/' + topic.id + '/opinions')
@@ -81,6 +87,14 @@ export function Discussion({
       <button className="text-button" onClick={onBack}>
         一覧に戻る
       </button>
+      {detail.title && (
+        <PostMenu
+          kind="議題"
+          id={detail.id}
+          canDelete={!!viewer && detail.authorId === viewer.id}
+          onDeleted={() => onTopicDeleted(detail)}
+        />
+      )}
       <h2>{detail.title || (loading ? '議題を読み込み中…' : '議題を表示できません')}</h2>
       {detail.createdMonth && <time>{detail.createdMonth.replace('-', '年')}月</time>}
       <TopicTags tags={detail.tags ?? []} onTag={onTag} />
@@ -103,6 +117,15 @@ export function Discussion({
         <ul className="opinion-list">
           {opinions.map((opinion) => (
             <li key={opinion.id}>
+              <PostMenu
+                kind="意見"
+                id={opinion.id}
+                canDelete={!!viewer && opinion.authorId === viewer.id}
+                onDeleted={async () => {
+                  setEmpathyDelta(0)
+                  await Promise.all([feed.refresh(), onOpinionDeleted()])
+                }}
+              />
               <div className="opinion-author">
                 <Avatar image={opinion.author.profile?.avatar} />
                 <strong>{opinion.author.name}</strong>

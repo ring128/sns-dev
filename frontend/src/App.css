@@ -294,6 +294,59 @@
   line-height: 1.8;
   overflow-wrap: anywhere;
 }
+.post-tools {
+  position: relative;
+  width: fit-content;
+  margin-bottom: 8px;
+}
+.post-menu-trigger {
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+}
+.post-menu-trigger svg {
+  width: 20px;
+  height: 20px;
+}
+.post-menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 5;
+  width: 250px;
+  max-width: 80vw;
+  padding: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.post-menu small {
+  display: block;
+  padding: 8px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.delete-button {
+  width: 100%;
+  padding: 10px;
+  text-align: left;
+  color: #d64e4e;
+}
+.delete-button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.discussion > .post-tools {
+  margin-top: 20px;
+}
+.activity-post {
+  padding-top: 20px;
+  border-bottom: 1px solid var(--border);
+}
+.activity-post > .activity-item {
+  padding-top: 0;
+  border-bottom: 0;
+}
 .topic-meta {
   display: flex;
   align-items: center;
