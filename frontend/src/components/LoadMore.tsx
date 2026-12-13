@@ -20,7 +20,7 @@ export function LoadMore({
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) onLoad()
       },
-      { rootMargin: '0px 0px 160px 0px' },
+      { root: ref.current?.closest('.main-content') ?? null, rootMargin: '0px 0px 160px 0px' },
     )
     if (ref.current) observer.observe(ref.current)
     return () => observer.disconnect()

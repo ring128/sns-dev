@@ -103,7 +103,7 @@ export function AccountMenu({
                     className="account-choice"
                     aria-pressed={account.active}
                     disabled={busy || account.active}
-                    onClick={() => void onSelect(account.id)}
+                    onClick={() => void onSelect(account.id).then(() => setOpen(false))}
                   >
                     <Avatar image={account.image} />
                     <span className="account-text">
@@ -134,7 +134,10 @@ export function AccountMenu({
             </button>
             {accounts.length >= 10 && <small>追加できるのは10アカウントまでです。</small>}
             {!googleReady && <small>Googleログインは設定中です。</small>}
-            <button disabled={!viewerId || busy || sessionLoading} onClick={() => void onLogout()}>
+            <button
+              disabled={!viewerId || busy || sessionLoading}
+              onClick={() => void onLogout().then(() => setOpen(false))}
+            >
               ログアウト
             </button>
           </div>

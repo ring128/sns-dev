@@ -100,6 +100,7 @@ export function useInfiniteList<T extends { id: number }>(path: string | null) {
       )
   }
   const refresh = async () => {
+    if (path !== activePath.current) return
     setState((previous) => ({ ...previous, loading: true, error: '' }))
     const version = ++generation.current
     busy.current = false
@@ -107,7 +108,9 @@ export function useInfiniteList<T extends { id: number }>(path: string | null) {
   }
   const setItems = (update: (items: T[]) => T[]) =>
     setState((previous) =>
-      previous.key === path ? { ...previous, items: update(previous.items) } : previous,
+      path === activePath.current && previous.key === path
+        ? { ...previous, items: update(previous.items) }
+        : previous,
     )
   const visible =
     state.key === path

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type SubmitEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { api, jsonRequest, type Appearance, type Topic, type Viewer } from './lib/api'
 import { Avatar, Icon } from './components/Icons'
 import { ProfileEditor } from './components/ProfileEditor'
@@ -18,16 +18,19 @@ type Page = 'home' | 'trend' | 'settings' | 'profile' | 'notifications'
 type ProfileView = 'overview' | 'details' | 'edit' | 'edit-details'
 
 function App() {
-  const { url, navigate: navigateUrl, back } = useNavigation()
+  const contentRef = useRef<HTMLElement>(null)
+  const { url, background, navigate: navigateUrl, back } = useNavigation(contentRef)
   const postId = /^\/[1-9]\d*$/.test(url.pathname) ? Number(url.pathname.slice(1)) : null
   const selectedTopic: Topic | null = postId ? { id: postId, title: '' } : null
   const page: Page = (
-    ['trend', 'settings', 'profile', 'notifications'].includes(url.pathname.slice(1))
-      ? url.pathname.slice(1)
+    ['trend', 'settings', 'profile', 'notifications'].includes(
+      (background ?? url).pathname.slice(1),
+    )
+      ? (background ?? url).pathname.slice(1)
       : 'home'
   ) as Page
-  const search = url.searchParams.get('q') ?? ''
-  const tag = url.searchParams.get('tag') ?? ''
+  const search = (background ?? url).searchParams.get('q') ?? ''
+  const tag = (background ?? url).searchParams.get('tag') ?? ''
   const knownRoute =
     postId !== null ||
     ['/', '/home', '/trend', '/settings', '/profile', '/notifications'].includes(url.pathname)
@@ -45,6 +48,8 @@ function App() {
   const [cachedProfile, setCachedProfile] = useState(readProfileCache)
   const [viewer, setViewer] = useState<Viewer | null>(null)
   const [sessionLoading, setSessionLoading] = useState(true)
+  const sessionVerification = useRef(0)
+  const [sessionRevision, setSessionRevision] = useState(0)
   const [googleReady, setGoogleReady] = useState(false)
   const homeFeed = useInfiniteList<Topic>('/api/topics?' + new URLSearchParams({ q: search, tag }))
   const topics = homeFeed.items
@@ -52,7 +57,7 @@ function App() {
   const [appearance, setAppearance] = useState(readAppearance)
   const currentAppearance = useRef(appearance)
   const pendingAppearance = useRef<Appearance | null>(null)
-  const savingAppearance = useRef(false)
+  const savingAppearance = useRef<number | null>(null)
   const [error, setError] = useState(() => {
     const params = new URLSearchParams(window.location.search)
     if (!params.has('authError')) return ''
@@ -68,8 +73,10 @@ function App() {
     viewerId ? '/api/me/topics?user=' + encodeURIComponent(viewerId) : null,
   )
   const ownTopics = ownFeed.items
+  const isCurrentSession = () => sessionRevision === sessionVerification.current
 
   function topicDeleted(topic: Topic) {
+    if (!isCurrentSession()) return
     homeFeed.setItems((items) => items.filter((item) => item.id !== topic.id))
     trendFeed.setItems((items) => items.filter((item) => item.id !== topic.id))
     ownFeed.setItems((items) => items.filter((item) => item.id !== topic.id))
@@ -77,6 +84,7 @@ function App() {
   }
 
   async function opinionDeleted() {
+    if (!isCurrentSession()) return
     await Promise.all([homeFeed.refresh(), trendFeed.refresh(), ownFeed.refresh()])
   }
 
@@ -105,16 +113,16 @@ function App() {
 
   useEffect(() => {
     let active = true
-    let verification = 0
     async function load() {
-      const version = ++verification
+      const version = ++sessionVerification.current
       try {
         const response = await fetch('/api/me', { cache: 'no-store' })
-        if (!active || version !== verification) return
+        if (!active || version !== sessionVerification.current) return
         if (response.ok) {
           const user = (await response.json()) as Viewer
-          if (!active || version !== verification) return
+          if (!active || version !== sessionVerification.current) return
           setViewer(user)
+          setSessionRevision(version)
           setCachedProfile(user)
           writeProfileCache(user)
           const { theme, backgroundColor, fontSizeLevel } = user
@@ -122,13 +130,15 @@ function App() {
           setAppearance(currentAppearance.current)
         } else if (response.status === 401) {
           setViewer(null)
+          setSessionRevision(version)
           setCachedProfile(null)
           writeProfileCache(null)
         } else throw new Error('アカウントを読み込めませんでした')
       } catch {
-        if (active && version === verification) setError('サーバーに接続できませんでした')
+        if (active && version === sessionVerification.current)
+          setError('サーバーに接続できませんでした')
       } finally {
-        if (active && version === verification) setSessionLoading(false)
+        if (active && version === sessionVerification.current) setSessionLoading(false)
       }
     }
     const synchronize = (event: StorageEvent) => {
@@ -136,13 +146,20 @@ function App() {
       setCachedProfile(readProfileCache())
       setViewer(null)
       setSessionLoading(true)
+      pendingAppearance.current = null
+      setSubmitting(false)
+      setUnread(0)
       void load()
     }
     window.addEventListener('storage', synchronize)
     void load()
     void api<{ googleReady: boolean }>('/api/auth-status')
-      .then(status => { if (active) setGoogleReady(status.googleReady) })
-      .catch(() => { if (active) setGoogleReady(false) })
+      .then((status) => {
+        if (active) setGoogleReady(status.googleReady)
+      })
+      .catch(() => {
+        if (active) setGoogleReady(false)
+      })
     return () => {
       active = false
       window.removeEventListener('storage', synchronize)
@@ -153,9 +170,10 @@ function App() {
     if (!viewerId) return
     let active = true
     async function refresh() {
+      const version = sessionVerification.current
       try {
         const data = await api<{ count: number }>('/api/notifications/unread-count')
-        if (active) setUnread(data.count)
+        if (active && version === sessionVerification.current) setUnread(data.count)
       } catch {
         /* The notification page displays request errors. */
       }
@@ -204,8 +222,7 @@ function App() {
         '/api/accounts/logout',
         jsonRequest('POST', {}),
       )
-      writeProfileCache(result.viewer)
-      window.location.assign('/home')
+      accountChanged(result.viewer)
     } catch (error) {
       setError(error instanceof Error ? error.message : 'ログアウトできませんでした')
       setAuthBusy(false)
@@ -218,13 +235,33 @@ function App() {
     setError('')
     try {
       const user = await api<Viewer>('/api/accounts/switch', jsonRequest('POST', { userId: id }))
-      writeProfileCache(user)
-      // Recreate private lists and discard in-flight responses from the previous account.
-      window.location.assign('/home')
+      accountChanged(user)
     } catch (error) {
       setError(error instanceof Error ? error.message : 'アカウントを切り替えられませんでした')
       setAuthBusy(false)
     }
+  }
+
+  function accountChanged(user: Viewer | null) {
+    // Invalidate older session checks before updating the active account.
+    sessionVerification.current++
+    setSessionRevision(sessionVerification.current)
+    setViewer(user)
+    setCachedProfile(user)
+    writeProfileCache(user)
+    pendingAppearance.current = null
+    if (user) {
+      const { theme, backgroundColor, fontSizeLevel } = user
+      currentAppearance.current = { theme, backgroundColor, fontSizeLevel }
+      setAppearance(currentAppearance.current)
+    }
+    setUnread(0)
+    setProfileView('overview')
+    setTab('posts')
+    setSessionLoading(false)
+    setAuthBusy(false)
+    setSubmitting(false)
+    navigateUrl('/home', true)
   }
 
   async function submitTopic(event: SubmitEvent<HTMLFormElement>) {
@@ -236,12 +273,14 @@ function App() {
       return
     }
     setSubmitting(true)
+    const version = sessionVerification.current
     setError('')
     try {
       const tags = String(new FormData(form).get('tags') ?? '')
         .split(/[\s,、]+/u)
         .filter(Boolean)
       const topic = await api<Topic>('/api/topics', jsonRequest('POST', { title, tags }))
+      if (version !== sessionVerification.current) return
       if (
         (!search || topic.title.toLocaleLowerCase().includes(search.toLocaleLowerCase())) &&
         (!tag || topic.tags?.includes(tag.normalize('NFKC').replace(/^#/, '').toLocaleLowerCase()))
@@ -251,9 +290,10 @@ function App() {
       ownFeed.setItems((items) => [topic, ...items])
       form.reset()
     } catch (error) {
-      setError(error instanceof Error ? error.message : '投稿できませんでした')
+      if (version === sessionVerification.current)
+        setError(error instanceof Error ? error.message : '投稿できませんでした')
     } finally {
-      setSubmitting(false)
+      if (version === sessionVerification.current) setSubmitting(false)
     }
   }
 
@@ -264,19 +304,21 @@ function App() {
     if (!viewer) return
     // Keep drag updates responsive while writing only the latest pending selection.
     pendingAppearance.current = next
-    if (savingAppearance.current) return
-    savingAppearance.current = true
+    const version = sessionVerification.current
+    if (savingAppearance.current === version) return
+    savingAppearance.current = version
     setError('')
     try {
-      while (pendingAppearance.current) {
+      while (pendingAppearance.current && version === sessionVerification.current) {
         const selection = pendingAppearance.current
         pendingAppearance.current = null
         await api('/api/me', jsonRequest('PATCH', selection))
       }
     } catch {
-      setError('外観設定を保存できませんでした。設定を選び直してください。')
+      if (version === sessionVerification.current)
+        setError('外観設定を保存できませんでした。設定を選び直してください。')
     } finally {
-      savingAppearance.current = false
+      if (savingAppearance.current === version) savingAppearance.current = null
     }
   }
 
@@ -304,7 +346,9 @@ function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <nav aria-label="メインメニュー">
-          <div className={`home-navigation${page === 'home' || page === 'profile' ? ' active' : ''}`}>
+          <div
+            className={`home-navigation${page === 'home' || page === 'profile' ? ' active' : ''}`}
+          >
             <button
               className="home-profile-button nav-icon home"
               aria-label="自分のプロフィールを開く"
@@ -359,350 +403,380 @@ function App() {
         />
       </aside>
 
-      <main className="main-content" inert={authBusy}>
-        <header className="page-header">
-          <h1>{titles[page]}</h1>
-          <span className="header-caption">
-            {page === 'home'
-              ? 'ひとつの問いから、広がる視点。'
-              : page === 'profile'
-                ? 'あなたの視点と、これまでの問い。'
-                : ''}
-          </span>
-        </header>
-        {error && (
-          <p className="error page-error" role="alert">
-            {error}
-          </p>
-        )}
+      <main
+        className="main-content"
+        ref={contentRef}
+        inert={authBusy}
+        tabIndex={-1}
+        aria-label="投稿・プロフィール・設定"
+      >
+        <div className="page-content">
+          <Fragment key={sessionRevision}>
+            <header className="page-header">
+              <h1>{titles[page]}</h1>
+              <span className="header-caption">
+                {page === 'home'
+                  ? 'ひとつの問いから、広がる視点。'
+                  : page === 'profile'
+                    ? 'あなたの視点と、これまでの問い。'
+                    : ''}
+              </span>
+            </header>
+            {error && (
+              <p className="error page-error" role="alert">
+                {error}
+              </p>
+            )}
 
-        {!knownRoute && (
-          <section className="empty-state">
-            <h2>ページが見つかりません</h2>
-            <button className="text-button" onClick={() => navigate('home')}>
-              ホームへ
-            </button>
-          </section>
-        )}
-        {selectedTopic && (
-          <Discussion
-            key={selectedTopic.id}
-            topic={selectedTopic}
-            viewer={viewer}
-            onBack={back}
-            onTag={searchTag}
-            onTopicDeleted={topicDeleted}
-            onOpinionDeleted={opinionDeleted}
-          />
-        )}
-        {page === 'notifications' && viewer && (
-          <div hidden={!!selectedTopic}>
-            <Activity
-              mode="notifications"
-              onOpen={openTopic}
-              onRead={() => setUnread(0)}
-              onOpinionDeleted={opinionDeleted}
-            />
-          </div>
-        )}
-        {knownRoute && !selectedTopic && page === 'home' && (
-          <>
-            <section className="composer">
-              <Avatar image={viewer?.image} />
-              <form onSubmit={submitTopic}>
-                <label htmlFor="topic-title">今、どんなことを考えていますか？</label>
-                <input
-                  id="topic-title"
-                  name="title"
-                  maxLength={200}
-                  required
-                  placeholder="答えがひとつじゃない問いを。"
-                  disabled={!viewer}
-                />
-                <label htmlFor="topic-tags">タグ（5個まで・空白またはカンマ区切り）</label>
-                <input
-                  id="topic-tags"
-                  name="tags"
-                  maxLength={200}
-                  disabled={!viewer}
-                  placeholder="例：暮らし 哲学"
-                />
-                <div className="composer-bottom">
-                  <span>
-                    {viewer ? '一文の議題を、みんなに。' : '投稿するにはログインしてください'}
-                  </span>
-                  <button className="primary-button" disabled={!viewer || submitting}>
-                    {submitting ? '投稿中…' : '議題を投稿'}
-                  </button>
-                </div>
-              </form>
-            </section>
-            <form
-              className="search-form"
-              onSubmit={(event) => {
-                event.preventDefault()
-                const data = new FormData(event.currentTarget)
-                navigateUrl(
-                  '/home?' +
-                    new URLSearchParams({
-                      q: String(data.get('q') ?? '').trim(),
-                      tag: String(data.get('tag') ?? '').trim(),
-                    }),
-                )
-              }}
-              key={search + ':' + tag}
-            >
-              <label>
-                単語
-                <input name="q" defaultValue={search} maxLength={200} placeholder="議題を検索" />
-              </label>
-              <label>
-                タグ
-                <input name="tag" defaultValue={tag} maxLength={40} placeholder="タグ名" />
-              </label>
-              <button className="secondary-button">検索</button>
-              {(search || tag) && (
-                <button type="button" className="text-button" onClick={() => navigate('home')}>
-                  解除
+            {!knownRoute && (
+              <section className="empty-state">
+                <h2>ページが見つかりません</h2>
+                <button className="text-button" onClick={() => navigate('home')}>
+                  ホームへ
                 </button>
-              )}
-            </form>
-            <div className="feed-heading">
-              <h2>みんなの議題</h2>
-              <span>新しい順</span>
-            </div>
-            {topicsLoading ? (
-              <LoadMore
-                loading={true}
-                hasMore={false}
-                error=""
-                onLoad={() => {}}
-                onRetry={() => {}}
-              />
-            ) : topics.length ? (
-              <TopicList
-                topics={topics}
-                onOpen={openTopic}
+              </section>
+            )}
+            {selectedTopic && (
+              <Discussion
+                key={selectedTopic.id}
+                topic={selectedTopic}
+                viewer={viewer}
+                onBack={back}
                 onTag={searchTag}
-                viewerId={viewerId}
-                onDeleted={topicDeleted}
+                onTopicDeleted={topicDeleted}
+                onOpinionDeleted={opinionDeleted}
               />
-            ) : (
-              <div className="empty-state">
-                <Icon name="message" />
-                <h2>{search || tag ? '一致する議題がありません。' : 'まだ議題がありません。'}</h2>
+            )}
+            {page === 'notifications' && viewer && (
+              <div hidden={!!selectedTopic}>
+                <Activity
+                  mode="notifications"
+                  onOpen={openTopic}
+                  onRead={() => {
+                    if (isCurrentSession()) setUnread(0)
+                  }}
+                  onOpinionDeleted={opinionDeleted}
+                />
               </div>
             )}
-            <LoadMore
-              loading={homeFeed.loading && topics.length > 0}
-              hasMore={!!homeFeed.next}
-              error={homeFeed.error}
-              onLoad={homeFeed.loadMore}
-              onRetry={homeFeed.retry}
-            />
-          </>
-        )}
-
-        {!selectedTopic && page === 'trend' && (
-          <section>
-            <p className="feed-heading">過去7日間に意見が多く投稿された議題</p>
-            {trends.length ? (
-              <TopicList
-                topics={trends}
-                onOpen={openTopic}
-                onTag={searchTag}
-                viewerId={viewerId}
-                onDeleted={topicDeleted}
-              />
-            ) : (
-              <p className="empty-state">まだトレンドの議題はありません。</p>
-            )}
-            <LoadMore
-              loading={trendFeed.loading}
-              hasMore={!!trendFeed.next}
-              error={trendFeed.error}
-              onLoad={trendFeed.loadMore}
-              onRetry={trendFeed.retry}
-            />
-          </section>
-        )}
-
-        {page === 'settings' && (
-          <div className="settings-page">
-            <AppearanceSettings
-              key={viewerId ?? 'guest'}
-              appearance={appearance}
-              disabled={sessionLoading}
-              onChange={(patch) => void changeAppearance(patch)}
-            />
-            <section className="settings-section">
-              <h2>アカウント</h2>
-              {viewer ? (
-                <>
-                  <p>{viewer.name}としてログイン中</p>
-                  <button
-                    className="secondary-button"
-                    onClick={() => void logout()}
-                    disabled={authBusy}
-                  >
-                    ログアウト
-                  </button>
-                </>
-              ) : (
-                <>
-                  {loginButton}
-                  {!googleReady && <p className="subtle-note">Googleログインは設定中です。</p>}
-                </>
-              )}
-            </section>
-          </div>
-        )}
-
-        {page === 'profile' && (
-          <div hidden={!!selectedTopic}>
-            {viewer ? (
-              <>
-                {profileView === 'edit' || profileView === 'edit-details' ? (
-                  <ProfileEditor
-                    key={profileView}
-                    viewer={viewer}
-                    detail={profileView === 'edit-details'}
-                    onSave={(user) => {
-                      setViewer(user)
-                      setCachedProfile(user)
-                      writeProfileCache(user)
-                      setProfileView(profileView === 'edit-details' ? 'details' : 'overview')
-                    }}
-                    onClose={() =>
-                      setProfileView(profileView === 'edit-details' ? 'details' : 'overview')
-                    }
+            {knownRoute && page === 'home' && (
+              <div hidden={!!selectedTopic}>
+                <section className="composer">
+                  <Avatar image={viewer?.image} />
+                  <form onSubmit={submitTopic}>
+                    <label htmlFor="topic-title">今、どんなことを考えていますか？</label>
+                    <input
+                      id="topic-title"
+                      name="title"
+                      maxLength={200}
+                      required
+                      placeholder="答えがひとつじゃない問いを。"
+                      disabled={!viewer}
+                    />
+                    <label htmlFor="topic-tags">タグ（5個まで・空白またはカンマ区切り）</label>
+                    <input
+                      id="topic-tags"
+                      name="tags"
+                      maxLength={200}
+                      disabled={!viewer}
+                      placeholder="例：暮らし 哲学"
+                    />
+                    <div className="composer-bottom">
+                      <span>
+                        {viewer ? '一文の議題を、みんなに。' : '投稿するにはログインしてください'}
+                      </span>
+                      <button className="primary-button" disabled={!viewer || submitting}>
+                        {submitting ? '投稿中…' : '議題を投稿'}
+                      </button>
+                    </div>
+                  </form>
+                </section>
+                <form
+                  className="search-form"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    const data = new FormData(event.currentTarget)
+                    navigateUrl(
+                      '/home?' +
+                        new URLSearchParams({
+                          q: String(data.get('q') ?? '').trim(),
+                          tag: String(data.get('tag') ?? '').trim(),
+                        }),
+                    )
+                  }}
+                  key={search + ':' + tag}
+                >
+                  <label>
+                    単語
+                    <input
+                      name="q"
+                      defaultValue={search}
+                      maxLength={200}
+                      placeholder="議題を検索"
+                    />
+                  </label>
+                  <label>
+                    タグ
+                    <input name="tag" defaultValue={tag} maxLength={40} placeholder="タグ名" />
+                  </label>
+                  <button className="secondary-button">検索</button>
+                  {(search || tag) && (
+                    <button type="button" className="text-button" onClick={() => navigate('home')}>
+                      解除
+                    </button>
+                  )}
+                </form>
+                <div className="feed-heading">
+                  <h2>みんなの議題</h2>
+                  <span>新しい順</span>
+                </div>
+                {topicsLoading ? (
+                  <LoadMore
+                    loading={true}
+                    hasMore={false}
+                    error=""
+                    onLoad={() => {}}
+                    onRetry={() => {}}
+                  />
+                ) : topics.length ? (
+                  <TopicList
+                    topics={topics}
+                    onOpen={openTopic}
+                    onTag={searchTag}
+                    viewerId={viewerId}
+                    onDeleted={topicDeleted}
                   />
                 ) : (
-                  <>
-                    <section className="profile-summary">
-                      <div className="profile-top">
-                        <Avatar image={viewer.image} large />
-                        <button className="secondary-button" onClick={() => setProfileView('edit')}>
-                          プロフィールを編集
-                        </button>
-                      </div>
-                      <h2>{viewer.name}</h2>
-                      <p className="profile-handle">@{viewer.handle}</p>
-                      <p className="profile-bio">{viewer.bio || 'bioはまだ設定されていません。'}</p>
+                  <div className="empty-state">
+                    <Icon name="message" />
+                    <h2>
+                      {search || tag ? '一致する議題がありません。' : 'まだ議題がありません。'}
+                    </h2>
+                  </div>
+                )}
+                <LoadMore
+                  loading={homeFeed.loading && topics.length > 0}
+                  hasMore={!!homeFeed.next}
+                  error={homeFeed.error}
+                  onLoad={homeFeed.loadMore}
+                  onRetry={homeFeed.retry}
+                />
+              </div>
+            )}
+
+            {page === 'trend' && (
+              <section hidden={!!selectedTopic}>
+                <p className="feed-heading">過去7日間に意見が多く投稿された議題</p>
+                {trends.length ? (
+                  <TopicList
+                    topics={trends}
+                    onOpen={openTopic}
+                    onTag={searchTag}
+                    viewerId={viewerId}
+                    onDeleted={topicDeleted}
+                  />
+                ) : (
+                  <p className="empty-state">まだトレンドの議題はありません。</p>
+                )}
+                <LoadMore
+                  loading={trendFeed.loading}
+                  hasMore={!!trendFeed.next}
+                  error={trendFeed.error}
+                  onLoad={trendFeed.loadMore}
+                  onRetry={trendFeed.retry}
+                />
+              </section>
+            )}
+
+            {page === 'settings' && (
+              <div className="settings-page">
+                <AppearanceSettings
+                  key={viewerId ?? 'guest'}
+                  appearance={appearance}
+                  disabled={sessionLoading}
+                  onChange={(patch) => void changeAppearance(patch)}
+                />
+                <section className="settings-section">
+                  <h2>アカウント</h2>
+                  {viewer ? (
+                    <>
+                      <p>{viewer.name}としてログイン中</p>
                       <button
-                        className="text-button detail-link"
-                        onClick={() =>
-                          setProfileView(profileView === 'details' ? 'overview' : 'details')
-                        }
+                        className="secondary-button"
+                        onClick={() => void logout()}
+                        disabled={authBusy}
                       >
-                        {profileView === 'details' ? 'プロフィールに戻る' : 'プロフィール詳細'}
+                        ログアウト
                       </button>
-                    </section>
-                    {profileView === 'details' ? (
-                      <section className="profile-details">
-                        <div className="section-heading">
-                          <h2>プロフィール詳細</h2>
-                          <button
-                            className="secondary-button"
-                            onClick={() => setProfileView('edit-details')}
-                          >
-                            編集する
-                          </button>
-                        </div>
-                        {viewer.detailImage && (
-                          <img
-                            className="detail-image"
-                            src={viewer.detailImage}
-                            alt={`${viewer.name}のプロフィール詳細`}
-                          />
-                        )}
-                        <p>
-                          {viewer.details || '好きなことや、関心のあることを書いてみましょう。'}
-                        </p>
-                      </section>
+                    </>
+                  ) : (
+                    <>
+                      {loginButton}
+                      {!googleReady && <p className="subtle-note">Googleログインは設定中です。</p>}
+                    </>
+                  )}
+                </section>
+              </div>
+            )}
+
+            {page === 'profile' && (
+              <div hidden={!!selectedTopic}>
+                {viewer ? (
+                  <>
+                    {profileView === 'edit' || profileView === 'edit-details' ? (
+                      <ProfileEditor
+                        key={profileView}
+                        viewer={viewer}
+                        detail={profileView === 'edit-details'}
+                        onSave={(user) => {
+                          if (!isCurrentSession()) return
+                          setViewer(user)
+                          setCachedProfile(user)
+                          writeProfileCache(user)
+                          setProfileView(profileView === 'edit-details' ? 'details' : 'overview')
+                        }}
+                        onClose={() =>
+                          setProfileView(profileView === 'edit-details' ? 'details' : 'overview')
+                        }
+                      />
                     ) : (
                       <>
-                        <div
-                          className="profile-tabs"
-                          role="tablist"
-                          aria-label="プロフィールの投稿"
-                        >
+                        <section className="profile-summary">
+                          <div className="profile-top">
+                            <Avatar image={viewer.image} large />
+                            <button
+                              className="secondary-button"
+                              onClick={() => setProfileView('edit')}
+                            >
+                              プロフィールを編集
+                            </button>
+                          </div>
+                          <h2>{viewer.name}</h2>
+                          <p className="profile-handle">@{viewer.handle}</p>
+                          <p className="profile-bio">
+                            {viewer.bio || 'bioはまだ設定されていません。'}
+                          </p>
                           <button
-                            id="posts-tab"
-                            role="tab"
-                            aria-selected={tab === 'posts'}
-                            aria-controls="profile-feed"
-                            onClick={() => setTab('posts')}
+                            className="text-button detail-link"
+                            onClick={() =>
+                              setProfileView(profileView === 'details' ? 'overview' : 'details')
+                            }
                           >
-                            投稿
+                            {profileView === 'details' ? 'プロフィールに戻る' : 'プロフィール詳細'}
                           </button>
-                          <button
-                            id="topics-tab"
-                            role="tab"
-                            aria-selected={tab === 'topics'}
-                            aria-controls="profile-feed"
-                            onClick={() => setTab('topics')}
-                          >
-                            議題
-                          </button>
-                          <span className={`tab-indicator ${tab}`} />
-                        </div>
-                        <section id="profile-feed" role="tabpanel" aria-labelledby={`${tab}-tab`}>
-                          {tab === 'posts' ? (
-                            <Activity
-                              mode="posts"
-                              onOpen={openTopic}
-                              onOpinionDeleted={opinionDeleted}
-                            />
-                          ) : ownTopics.length ? (
-                            <>
-                              <TopicList
-                                topics={ownTopics}
-                                onOpen={openTopic}
-                                onTag={searchTag}
-                                viewerId={viewerId}
-                                onDeleted={topicDeleted}
-                              />
-                              <LoadMore
-                                loading={ownFeed.loading}
-                                hasMore={!!ownFeed.next}
-                                error={ownFeed.error}
-                                onLoad={ownFeed.loadMore}
-                                onRetry={ownFeed.retry}
-                              />
-                            </>
-                          ) : (
-                            <div className="empty-state">
-                              <Icon name="message" />
-                              <LoadMore
-                                loading={ownFeed.loading}
-                                hasMore={false}
-                                error={ownFeed.error}
-                                onLoad={ownFeed.loadMore}
-                                onRetry={ownFeed.retry}
-                              />
-                              {!ownFeed.loading && !ownFeed.error && (
-                                <h2>まだ議題がありません。</h2>
-                              )}
-                              <p>ホームから最初の問いを投稿してみましょう。</p>
-                            </div>
-                          )}
                         </section>
+                        {profileView === 'details' ? (
+                          <section className="profile-details">
+                            <div className="section-heading">
+                              <h2>プロフィール詳細</h2>
+                              <button
+                                className="secondary-button"
+                                onClick={() => setProfileView('edit-details')}
+                              >
+                                編集する
+                              </button>
+                            </div>
+                            {viewer.detailImage && (
+                              <img
+                                className="detail-image"
+                                src={viewer.detailImage}
+                                alt={`${viewer.name}のプロフィール詳細`}
+                              />
+                            )}
+                            <p>
+                              {viewer.details || '好きなことや、関心のあることを書いてみましょう。'}
+                            </p>
+                          </section>
+                        ) : (
+                          <>
+                            <div
+                              className="profile-tabs"
+                              role="tablist"
+                              aria-label="プロフィールの投稿"
+                            >
+                              <button
+                                id="posts-tab"
+                                role="tab"
+                                aria-selected={tab === 'posts'}
+                                aria-controls="profile-feed"
+                                onClick={() => setTab('posts')}
+                              >
+                                投稿
+                              </button>
+                              <button
+                                id="topics-tab"
+                                role="tab"
+                                aria-selected={tab === 'topics'}
+                                aria-controls="profile-feed"
+                                onClick={() => setTab('topics')}
+                              >
+                                議題
+                              </button>
+                              <span className={`tab-indicator ${tab}`} />
+                            </div>
+                            <section
+                              id="profile-feed"
+                              role="tabpanel"
+                              aria-labelledby={`${tab}-tab`}
+                            >
+                              {tab === 'posts' ? (
+                                <Activity
+                                  mode="posts"
+                                  onOpen={openTopic}
+                                  onOpinionDeleted={opinionDeleted}
+                                />
+                              ) : ownTopics.length ? (
+                                <>
+                                  <TopicList
+                                    topics={ownTopics}
+                                    onOpen={openTopic}
+                                    onTag={searchTag}
+                                    viewerId={viewerId}
+                                    onDeleted={topicDeleted}
+                                  />
+                                  <LoadMore
+                                    loading={ownFeed.loading}
+                                    hasMore={!!ownFeed.next}
+                                    error={ownFeed.error}
+                                    onLoad={ownFeed.loadMore}
+                                    onRetry={ownFeed.retry}
+                                  />
+                                </>
+                              ) : (
+                                <div className="empty-state">
+                                  <Icon name="message" />
+                                  <LoadMore
+                                    loading={ownFeed.loading}
+                                    hasMore={false}
+                                    error={ownFeed.error}
+                                    onLoad={ownFeed.loadMore}
+                                    onRetry={ownFeed.retry}
+                                  />
+                                  {!ownFeed.loading && !ownFeed.error && (
+                                    <h2>まだ議題がありません。</h2>
+                                  )}
+                                  <p>ホームから最初の問いを投稿してみましょう。</p>
+                                </div>
+                              )}
+                            </section>
+                          </>
+                        )}
                       </>
                     )}
                   </>
+                ) : (
+                  <section className="empty-state">
+                    <h2>あなたのプロフィール</h2>
+                    <p>Googleアカウントでログインしてはじめましょう。</p>
+                    {loginButton}
+                  </section>
                 )}
-              </>
-            ) : (
-              <section className="empty-state">
-                <h2>あなたのプロフィール</h2>
-                <p>Googleアカウントでログインしてはじめましょう。</p>
-                {loginButton}
-              </section>
+              </div>
             )}
-          </div>
-        )}
+          </Fragment>
+        </div>
       </main>
+      <div className="right-space" aria-hidden="true" />
     </div>
   )
 }
