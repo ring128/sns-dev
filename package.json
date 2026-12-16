@@ -1,0 +1,7 @@
+{
+  "name": "sns-dev",
+  "private": true,
+  "scripts": {
+    "verify": "npm --prefix frontend run lint && npm --prefix frontend run test:types && npm --prefix frontend test && npm --prefix frontend run build && npm --prefix backend run typecheck && npm --prefix backend test"
+  }
+}
