@@ -47,7 +47,14 @@ function App() {
   const [tab, setTab] = useState<'posts' | 'topics'>('posts')
   const [cachedProfile, setCachedProfile] = useState(readProfileCache)
   const [viewer, setViewer] = useState<Viewer | null>(null)
-  const [sessionLoading, setSessionLoading] = useState(true)
+  const [sessionCheck, setSessionCheck] = useState<'pending' | 'resolved' | 'failed'>('pending')
+  const [sessionAttempt, setSessionAttempt] = useState(0)
+  const sessionHint =
+    sessionCheck === 'pending'
+      ? 'ログイン状態を確認中…'
+      : sessionCheck === 'failed'
+        ? 'ログイン状態を確認できません'
+        : null
   const sessionVerification = useRef(0)
   const [sessionRevision, setSessionRevision] = useState(0)
   const [googleReady, setGoogleReady] = useState(false)
@@ -134,18 +141,16 @@ function App() {
           setCachedProfile(null)
           writeProfileCache(null)
         } else throw new Error('アカウントを読み込めませんでした')
+        setSessionCheck('resolved')
       } catch {
-        if (active && version === sessionVerification.current)
-          setError('サーバーに接続できませんでした')
-      } finally {
-        if (active && version === sessionVerification.current) setSessionLoading(false)
+        if (active && version === sessionVerification.current) setSessionCheck('failed')
       }
     }
     const synchronize = (event: StorageEvent) => {
       if (event.key !== profileCacheKey && event.key !== null) return
       setCachedProfile(readProfileCache())
       setViewer(null)
-      setSessionLoading(true)
+      setSessionCheck('pending')
       pendingAppearance.current = null
       setSubmitting(false)
       setUnread(0)
@@ -164,7 +169,7 @@ function App() {
       active = false
       window.removeEventListener('storage', synchronize)
     }
-  }, [])
+  }, [sessionAttempt])
 
   useEffect(() => {
     if (!viewerId) return
@@ -258,7 +263,7 @@ function App() {
     setUnread(0)
     setProfileView('overview')
     setTab('posts')
-    setSessionLoading(false)
+    setSessionCheck('resolved')
     setAuthBusy(false)
     setSubmitting(false)
     navigateUrl('/home', true)
@@ -333,7 +338,7 @@ function App() {
     <button
       className="google-button"
       onClick={() => void login()}
-      disabled={!googleReady || authBusy || sessionLoading}
+      disabled={!googleReady || authBusy || !!sessionHint}
     >
       <span className="google-g" aria-hidden="true">
         G
@@ -395,7 +400,7 @@ function App() {
           profile={sidebarProfile}
           viewerId={viewerId}
           busy={authBusy}
-          sessionLoading={sessionLoading}
+          sessionHint={sessionHint}
           googleReady={googleReady}
           onAdd={login}
           onSelect={selectAccount}
@@ -422,6 +427,20 @@ function App() {
                     : ''}
               </span>
             </header>
+            {sessionCheck === 'failed' && (
+              <div className="error page-error" role="alert">
+                ログイン状態を確認できませんでした。
+                <button
+                  className="text-button"
+                  onClick={() => {
+                    setSessionCheck('pending')
+                    setSessionAttempt((attempt) => attempt + 1)
+                  }}
+                >
+                  再試行
+                </button>
+              </div>
+            )}
             {error && (
               <p className="error page-error" role="alert">
                 {error}
@@ -441,6 +460,7 @@ function App() {
                 key={selectedTopic.id}
                 topic={selectedTopic}
                 viewer={viewer}
+                sessionHint={sessionHint}
                 onBack={back}
                 onTag={searchTag}
                 onTopicDeleted={topicDeleted}
@@ -483,7 +503,9 @@ function App() {
                     />
                     <div className="composer-bottom">
                       <span>
-                        {viewer ? '一文の議題を、みんなに。' : '投稿するにはログインしてください'}
+                        {viewer
+                          ? '一文の議題を、みんなに。'
+                          : (sessionHint ?? '投稿するにはログインしてください')}
                       </span>
                       <button className="primary-button" disabled={!viewer || submitting}>
                         {submitting ? '投稿中…' : '議題を投稿'}
@@ -593,12 +615,14 @@ function App() {
                 <AppearanceSettings
                   key={viewerId ?? 'guest'}
                   appearance={appearance}
-                  disabled={sessionLoading}
+                  disabled={!!sessionHint}
                   onChange={(patch) => void changeAppearance(patch)}
                 />
                 <section className="settings-section">
                   <h2>アカウント</h2>
-                  {viewer ? (
+                  {sessionHint ? (
+                    <p>{sessionHint}</p>
+                  ) : viewer ? (
                     <>
                       <p>{viewer.name}としてログイン中</p>
                       <button
@@ -621,7 +645,9 @@ function App() {
 
             {page === 'profile' && (
               <div hidden={!!selectedTopic}>
-                {viewer ? (
+                {sessionHint ? (
+                  <p>{sessionHint}</p>
+                ) : viewer ? (
                   <>
                     {profileView === 'edit' || profileView === 'edit-details' ? (
                       <ProfileEditor
