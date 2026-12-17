@@ -20,6 +20,7 @@ type Opinion = {
 export function Discussion({
   topic,
   viewer,
+  sessionHint,
   onBack,
   onTag,
   onTopicDeleted,
@@ -27,6 +28,7 @@ export function Discussion({
 }: {
   topic: Topic
   viewer: Viewer | null
+  sessionHint: string | null
   onBack: () => void
   onTag: (tag: string) => void
   onTopicDeleted: (topic: Topic) => void
@@ -163,7 +165,9 @@ export function Discussion({
           required
           disabled={!viewer || posting || loading || !detail.title}
           placeholder={
-            viewer ? '意見を書く（2000文字まで）' : '意見を投稿するにはログインしてください'
+            viewer
+              ? '意見を書く（2000文字まで）'
+              : (sessionHint ?? '意見を投稿するにはログインしてください')
           }
         />
         <button

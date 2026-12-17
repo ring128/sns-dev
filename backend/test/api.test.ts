@@ -400,7 +400,10 @@ test('authenticated profiles and topic ownership', async (t) => {
       })
       assert.equal(callback.statusCode, 302)
       assert.equal(callback.headers.location, process.env.APP_ORIGIN)
-      const cookie = callback.cookies.map(({ name, value }) => name + '=' + value).join('; ')
+      // Reopen with only the persistent session cookie, without OAuth state or client storage.
+      const session = callback.cookies.find(({ name }) => name === 'better-auth.session_token')
+      assert.ok(session && Number(session.maxAge) > 0)
+      const cookie = session.name + '=' + session.value
       const me = await app.inject({ url: '/api/me', headers: { cookie } })
       assert.equal(me.statusCode, 200)
       assert.equal(me.json().name, 'Google test user')

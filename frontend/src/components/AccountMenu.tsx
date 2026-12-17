@@ -9,7 +9,7 @@ export function AccountMenu({
   profile,
   viewerId,
   busy,
-  sessionLoading,
+  sessionHint,
   googleReady,
   onAdd,
   onSelect,
@@ -18,7 +18,7 @@ export function AccountMenu({
   profile: SidebarProfile | null
   viewerId: string | undefined
   busy: boolean
-  sessionLoading: boolean
+  sessionHint: string | null
   googleReady: boolean
   onAdd: () => Promise<void>
   onSelect: (id: string) => Promise<void>
@@ -121,12 +121,7 @@ export function AccountMenu({
           <div className="account-menu-actions">
             <button
               disabled={
-                busy ||
-                sessionLoading ||
-                loading ||
-                !!error ||
-                !googleReady ||
-                accounts.length >= 10
+                busy || !!sessionHint || loading || !!error || !googleReady || accounts.length >= 10
               }
               onClick={() => void onAdd()}
             >
@@ -135,7 +130,7 @@ export function AccountMenu({
             {accounts.length >= 10 && <small>追加できるのは10アカウントまでです。</small>}
             {!googleReady && <small>Googleログインは設定中です。</small>}
             <button
-              disabled={!viewerId || busy || sessionLoading}
+              disabled={!viewerId || busy || !!sessionHint}
               onClick={() => void onLogout().then(() => setOpen(false))}
             >
               ログアウト
@@ -157,9 +152,7 @@ export function AccountMenu({
         <Avatar image={profile?.image} />
         <span className="account-text">
           <strong>{profile?.name ?? 'アカウント'}</strong>
-          <span>
-            {profile ? '@' + profile.handle : sessionLoading ? '確認中…' : 'ログイン・追加'}
-          </span>
+          <span>{profile ? '@' + profile.handle : (sessionHint ?? 'ログイン・追加')}</span>
         </span>
         <span className="account-more" aria-hidden="true">
           •••
