@@ -15,7 +15,7 @@ export function useInfiniteList<T extends { id: number }>(path: string | null) {
     key: null,
     items: [],
     next: null,
-    loading: true,
+    loading: false,
     error: '',
     topic: null,
   })
